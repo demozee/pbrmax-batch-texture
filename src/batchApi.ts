@@ -1,0 +1,119 @@
+export type TaskStatus = "draft" | "queued" | "editing" | "generating" | "completed" | "failed";
+export type MapId = "basecolor" | "normal" | "height" | "roughness" | "ao";
+// pbr: Tatami generates every map; edit-only: the edited PNG alone; reuse-maps: the package's own maps.
+export type OutputMode = "pbr" | "edit-only" | "reuse-maps";
+export type SourceLicense = "" | "CC0-1.0" | "Quixel Content License" | "Other";
+
+interface ImportResult {
+  tasks: BatchTask[];
+  skipped: number;
+  // How many of the skipped auxiliary images were kept as the texture's own maps.
+  kept?: number;
+  issues: { path: string; error: string }[];
+}
+export interface BatchTask {
+  id: string;
+  projectId?: string;
+  name: string;
+  sourceUrl: string;
+  sourceLicense?: string | null;
+  // Maps that came with the texture's package, e.g. ["normal", "roughness"]; empty for a bare image.
+  sourceMaps?: string[];
+  width: number;
+  height: number;
+  status: TaskStatus;
+  outputMode?: OutputMode;
+  error: string | null;
+  originalUrl: string;
+  editedUrl: string | null;
+  maps: Partial<Record<MapId, string>>;
+}
+
+// A project exists from the moment its first texture is imported; its instruction is filled in before it runs once.
+export interface Project {
+  id: string;
+  name: string;
+  prompt: string;
+  outputMode: OutputMode | null;
+  createdAt: number;
+  total: number;
+  completed: number;
+  drafts: number;
+  // True once any texture has left the draft state; the instruction is fixed from then on.
+  started: boolean;
+  // Textures queued or being worked on right now.
+  active: number;
+  failed: number;
+  downloadUrl: string | null;
+  covers: string[];
+}
+
+// What 整套 PBR needs from ComfyUI; null in demo mode, where maps are generated locally.
+export interface ComfySetup {
+  url: string;
+  state: "checking" | "ok" | "unreachable" | "incomplete";
+  message: string | null;
+  missingNodes: string[];
+  missingModels: string[];
+  nodes: string[];
+  models: { loader: string; folder: string; name: string }[];
+}
+
+export interface ServiceStatus {
+  mode: "demo" | "live";
+  model: string;
+  imageEditor: string;
+  imageConfigError: string | null;
+  comfy: ComfySetup | null;
+}
+
+async function call<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(`/batch-api${path}`, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || `本地服务暂不可用（HTTP ${response.status}）`);
+  return data as T;
+}
+
+export const batchApi = {
+  list: (signal?: AbortSignal) => call<BatchTask[]>("/tasks", { signal }),
+  projects: (signal?: AbortSignal) => call<Project[]>("/projects", { signal }),
+  status: (signal?: AbortSignal) => call<ServiceStatus>("/status", { signal }),
+  // An upload founds a project; files that belong to the same import name it so they land in the same one.
+  async upload(file: File, source: string, license: SourceLicense, projectId = ""): Promise<ImportResult> {
+    const request = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-PBR-Filename": encodeURIComponent(file.name),
+        "X-PBR-Source": encodeURIComponent(source),
+        "X-PBR-License": encodeURIComponent(license),
+        ...(projectId ? { "X-PBR-Project": projectId } : {}),
+      },
+      body: file,
+    };
+    if (/\.zip$/i.test(file.name)) {
+      const { projectId: found, ...result } = await call<ImportResult & { projectId: string }>("/import-zip", request);
+      return { ...result, tasks: result.tasks.map(task => ({ ...task, projectId: task.projectId ?? found })) };
+    }
+    const task = await call<BatchTask>("/tasks", request);
+    return { tasks: [task], skipped: 0, issues: [] };
+  },
+  // The name can change at any time; the instruction and output mode only before the project runs.
+  updateProject: (id: string, fields: { name?: string; prompt?: string; outputMode?: OutputMode }) => call<Project>(`/projects/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(fields),
+  }),
+  // Deleted work is parked in the data folder's trash/ rather than erased. Refused while the project is running.
+  deleteProject: (id: string) => call<{ ok: true }>(`/projects/${id}`, { method: "DELETE" }),
+  start: (ids: string[], prompt: string, outputMode: OutputMode) => call<{ count: number; projectId: string }>("/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, prompt, outputMode }),
+  }),
+  retry: (id: string) => call<BatchTask>(`/tasks/${id}/retry`, { method: "POST" }),
+  // The server refuses anything that has already been started.
+  remove: (id: string) => call<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
+  download: (id?: string) => id ? `/batch-api/tasks/${id}/download` : "/batch-api/download",
+  downloadProject: (id: string) => `/batch-api/projects/${id}/download`,
+};

@@ -1,0 +1,646 @@
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve, join } from "node:path";
+import JSZip from "jszip";
+import sharp from "sharp";
+import { createProviders } from "./providers.mjs";
+import { demoEdit, demoMaps } from "./demo.mjs";
+import { alignToSource } from "./align.mjs";
+
+const types = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
+const maxImageBytes = 20 * 1024 * 1024;
+const maxZipBytes = 100 * 1024 * 1024;
+const maxZipImages = 60;
+const mapIds = ["basecolor", "normal", "height", "roughness", "ao"];
+// Which map of its package an auxiliary image is, by the word in its name. Packed maps (ORM, ARM…) have no single answer.
+function sourceMapId(token) {
+  // "_" counts as a word character in \w, so the bounds around "ao" are spelled out.
+  return /ambient|(?<![a-z0-9])ao(?![a-z0-9])/i.test(token) ? "ao"
+    : /normal|nrm|norm/i.test(token) ? "normal"
+    : /rough/i.test(token) ? "roughness"
+    : /height|displa|disp|bump/i.test(token) ? "height"
+    : /metal/i.test(token) ? "metallic"
+    : /spec/i.test(token) ? "specular"
+    : /gloss/i.test(token) ? "gloss"
+    : /cavity/i.test(token) ? "cavity"
+    : /opac|alpha|mask/i.test(token) ? "opacity" : null;
+}
+const sourceLicenses = ["CC0-1.0", "Quixel Content License", "Other"];
+const mapChannel = /(?:^|[._\-\s])(?:base[._\-\s]*colou?r|albedo|diffuse|colou?r|(?<aux>ao|ambient[._\-\s]*occlusion|normals?(?:[._\-\s]?(?:dx|gl|directx|opengl))?|nrm|norm?|roughness|gloss(?:iness)?|spec(?:ular)?|height|displacement|disp|bump|cavity|metal(?:ness|lic)|opacity|alpha|mask|emissive|emission|translucency|reflectance|orm|arm|rma|occlusionroughnessmetallic|preview|thumbnail|thumb|render))(?=$|[._\-\s])/gi;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function json(res, status, value) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+async function readBody(req, limit) {
+  if (Number(req.headers["content-length"]) > limit) throw new HttpError(413, "文件大小超出上限");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) {
+      req.resume();
+      throw new HttpError(413, "文件大小超出上限");
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function sourceUrl(value) {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) {
+      return url.href.slice(0, 1500);
+    }
+  } catch {}
+  throw new HttpError(400, "来源链接应为有效的 HTTP 或 HTTPS 地址");
+}
+
+function filenameHeader(req, header) {
+  try {
+    return decodeURIComponent(String(req.headers[header] ?? "")).trim();
+  } catch {
+    throw new HttpError(400, "无法读取文件名或来源链接");
+  }
+}
+
+function validFilename(name) {
+  return name && name.length <= 250 && !/[\/\\\x00-\x1f]/.test(name);
+}
+
+function archiveImage(entry) {
+  if (entry.dir) return null;
+  const path = entry.unsafeOriginalName?.replaceAll("\\", "/") ?? entry.name;
+  const parts = path.split("/");
+  if (parts.some(part => !part || part.startsWith(".") || part === "__MACOSX")
+    || /^[a-z]:/i.test(parts[0]) || path.length > 600) return null;
+  const name = parts.at(-1);
+  if (!validFilename(name) || !/\.(png|jpe?g|webp)$/i.test(name)) return null;
+  const stem = name.replace(/\.[^.]+$/, "");
+  const channel = [...stem.matchAll(mapChannel)].at(-1);
+  // Maps of one material share the start of their file name (and their folder); that is what pairs them with the base color.
+  const family = (channel ? stem.slice(0, channel.index) : stem).replace(/[\s._\-]+$/, "").toLowerCase();
+  const auxiliary = Boolean(channel?.groups.aux) || parts.slice(0, -1).some(part => {
+    const [match] = part.matchAll(mapChannel);
+    return match?.[0] === part && Boolean(match.groups.aux);
+  });
+  return { entry, name, path, auxiliary, family: `${parts.slice(0, -1).join("/")}/${family}`,
+    map: channel?.groups.aux ? sourceMapId(channel[0]) : null };
+}
+
+function readZipImage(entry, limit) {
+  return new Promise((resolve, reject) => {
+    const stream = entry.internalStream("nodebuffer");
+    const chunks = [];
+    let size = 0;
+    let exceeded = false;
+    stream.on("data", chunk => {
+      if (exceeded) return;
+      size += chunk.length;
+      if (size > limit) {
+        exceeded = true;
+        stream.pause();
+        reject(new HttpError(413, limit === maxImageBytes
+          ? "解压后单张贴图超过 20 MB" : "ZIP 中贴图解压后合计超过 100 MB"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on("end", () => {
+      if (!exceeded) resolve(Buffer.concat(chunks, size));
+    });
+    stream.on("error", () => reject(new HttpError(422, "ZIP 内的图片无法解压")));
+    stream.resume();
+  });
+}
+
+function safeName(name) {
+  return name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}._ -]+/gu, "_")
+    .replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "texture";
+}
+
+export function createBatchApi(env = process.env) {
+  const demo = env.PBR_MODE === "demo";
+  const dataDir = resolve(env.PBR_DATA_DIR || (demo ? "data/demo" : "data/live"));
+  const statePath = join(dataDir, "tasks.json");
+  const providers = createProviders(env);
+  mkdirSync(dataDir, { recursive: true });
+  // tasks.json became an object when projects were added; an array is a file from before that.
+  const stored = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
+  const tasks = Array.isArray(stored) ? stored : stored.tasks ?? [];
+  const projects = Array.isArray(stored) ? [] : stored.projects ?? [];
+  let running = false;
+  // ComfyUI changes rarely: probe it in the background at most every 15 s so status responses stay fast.
+  const comfyProbe = { at: 0, pending: false, result: undefined };
+  function probeComfy() {
+    if (demo || comfyProbe.pending || Date.now() - comfyProbe.at < 15_000) return;
+    comfyProbe.pending = true;
+    providers.inspectComfy().then(result => { comfyProbe.result = result; }).finally(() => {
+      comfyProbe.pending = false;
+      comfyProbe.at = Date.now();
+    });
+  }
+
+  function save() {
+    const temp = `${statePath}.tmp`;
+    writeFileSync(temp, JSON.stringify({ tasks, projects }, null, 2));
+    renameSync(temp, statePath);
+  }
+
+  function update(task, fields) {
+    Object.assign(task, fields);
+    save();
+  }
+
+  const runningStates = ["queued", "editing", "generating"];
+  const projectIdPattern = /^[\da-f-]{36}$/;
+
+  function defaultName(time) {
+    const pad = value => String(value).padStart(2, "0");
+    const date = new Date(time);
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  // A project exists from the moment its first texture is imported; the instruction is filled in later.
+  function newProject(fields = {}) {
+    const project = { id: randomUUID(), name: defaultName(Date.now()), prompt: "", outputMode: null, createdAt: Date.now(), ...fields };
+    projects.push(project);
+    return project;
+  }
+
+  // A project with nothing in it has no reason to exist: it goes with its last texture, or when an import fails.
+  function dropProject(projectId) {
+    if (!projectId || tasks.some(task => task.projectId === projectId)) return;
+    const index = projects.findIndex(item => item.id === projectId);
+    if (index < 0) return;
+    projects.splice(index, 1);
+    save();
+  }
+
+  // Deleted work is parked under trash/ instead of being erased, so a slip can be undone by hand.
+  function trash(project, own) {
+    const folder = join(dataDir, "trash", `${project?.id ?? "unfiled"}-${Date.now()}`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "project.json"), JSON.stringify({ project: project ?? null, tasks: own }, null, 2));
+    for (const task of own) {
+      const source = join(dataDir, task.id);
+      if (existsSync(source)) renameSync(source, join(folder, task.id));
+    }
+  }
+
+  function taskPath(task, file) {
+    return join(dataDir, task.id, file);
+  }
+
+  async function importImage(image, fields) {
+    const info = await sharp(image, { limitInputPixels: 50_000_000 }).metadata().catch(() => null);
+    if (!info || !Object.hasOwn(types, info.format) || (info.pages ?? 1) > 1) {
+      throw new HttpError(415, "请选择有效的 PNG、JPG 或 WebP 静态图片");
+    }
+    if (!info.width || !info.height || info.width * info.height > 50_000_000) {
+      throw new HttpError(413, "图片像素总数超出 5000 万上限");
+    }
+    const task = {
+      ...fields,
+      id: randomUUID(), licenseConfirmation: fields.sourceLicense ? "provided-by-importer" : null,
+      format: info.format, width: info.width, height: info.height,
+      status: "draft", createdAt: Date.now(), mode: demo ? "demo" : "live",
+      model: providers.model, prompt: "", error: null, hasEdited: false, promptId: null,
+    };
+    mkdirSync(join(dataDir, task.id));
+    writeFileSync(taskPath(task, `original.${task.format}`), image);
+    tasks.push(task);
+    save();
+    return publicTask(task);
+  }
+
+  async function importZip(bytes, fields) {
+    const zip = await JSZip.loadAsync(bytes).catch(() => null);
+    if (!zip) throw new HttpError(415, "无法打开 ZIP，请检查压缩包是否损坏或加密");
+    const images = Object.values(zip.files).map(archiveImage).filter(Boolean);
+    const candidates = images.filter(image => !image.auxiliary);
+    if (!candidates.length) throw new HttpError(422, "ZIP 中没有可以导入的底色或普通图片");
+    if (candidates.length > maxZipImages) throw new HttpError(413, `每个 ZIP 最多可导入 ${maxZipImages} 张贴图`);
+
+    const imported = [];
+    const issues = [];
+    let left = maxZipBytes;
+    let kept = 0;
+    // The package's own maps stay with the base color they belong to, so 沿用原贴图 can put them back later.
+    const ownMaps = new Map();
+    for (const image of images) if (image.map) ownMaps.set(image.family, [...ownMaps.get(image.family) ?? [], image]);
+    for (const { entry, name, path, family } of candidates) {
+      if (left === 0) {
+        issues.push({ path, error: "ZIP 中贴图解压后合计超过 100 MB" });
+        continue;
+      }
+      try {
+        const image = await readZipImage(entry, Math.min(maxImageBytes, left));
+        left -= image.length;
+        const uploaded = await importImage(image, {
+          ...fields, name, sourceArchive: fields.name, archiveEntry: path,
+        });
+        const record = tasks.find(item => item.id === uploaded.id);
+        const sourceMaps = {};
+        for (const map of ownMaps.get(family) ?? []) {
+          if (sourceMaps[map.map] || left === 0) continue;
+          try {
+            const bytes = await readZipImage(map.entry, Math.min(maxImageBytes, left));
+            left -= bytes.length;
+            const file = `source-${map.map}.${map.name.split(".").at(-1).toLowerCase()}`;
+            writeFileSync(taskPath(record, file), bytes);
+            sourceMaps[map.map] = file;
+            kept++;
+          } catch (error) {
+            if (!(error instanceof HttpError)) throw error;
+            issues.push({ path: map.path, error: error.message });
+          }
+        }
+        Object.assign(record, { sourceMaps });
+        save();
+        imported.push(publicTask(record));
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        issues.push({ path, error: error.message });
+      }
+    }
+    return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
+  }
+
+  function publicTask({ promptId, format, sourceMaps, ...task }) {
+    const base = `/batch-api/tasks/${task.id}`;
+    return {
+      ...task,
+      // The client only needs to know which maps the package came with, not the files they were kept in.
+      sourceMaps: Object.keys(sourceMaps ?? {}),
+      originalUrl: `${base}/image/original`,
+      editedUrl: task.hasEdited ? `${base}/image/edited` : null,
+      // 沿用原贴图 offers the maps the package actually had, so a missing one is not advertised.
+      maps: task.status === "completed" && task.outputMode !== "edit-only"
+        ? Object.fromEntries(mapIds.filter(map => task.outputMode === "pbr" || existsSync(taskPath(task, `${map}.png`)))
+          .map(map => [map, `${base}/image/${map}`])) : {},
+    };
+  }
+
+  function publicProject(project) {
+    const own = tasks.filter(task => task.projectId === project.id);
+    const count = status => own.filter(task => task.status === status).length;
+    const completed = count("completed");
+    return {
+      id: project.id, name: project.name, prompt: project.prompt, outputMode: project.outputMode,
+      createdAt: project.createdAt, total: own.length, completed, failed: count("failed"),
+      drafts: count("draft"),
+      // Started once any texture has left the draft state; the instruction is fixed from then on.
+      started: own.some(task => task.status !== "draft"),
+      active: own.filter(task => runningStates.includes(task.status)).length,
+      downloadUrl: completed ? `/batch-api/projects/${project.id}/download` : null,
+      covers: own.slice(0, 4).map(task => task.hasEdited
+        ? `/batch-api/tasks/${task.id}/image/edited` : `/batch-api/tasks/${task.id}/image/original`),
+    };
+  }
+
+  async function processTask(task) {
+    const editedPath = taskPath(task, "edited.png");
+    try {
+      if (!task.hasEdited || !existsSync(editedPath)) {
+        update(task, {
+          status: "editing", hasEdited: false, promptId: null, aligned: false,
+          model: providers.model, editor: demo ? "local-demo" : providers.imageEditor,
+        });
+        const input = readFileSync(taskPath(task, `original.${task.format}`));
+        const edited = await (demo ? demoEdit(input, task.prompt) : providers.edit(input, task.prompt));
+        writeFileSync(editedPath, edited);
+      }
+      if (task.outputMode === "reuse-maps") {
+        // The edit goes back onto the source's pixel grid; refused when the edit stopped following the source.
+        if (!task.aligned) {
+          const { png, measure } = await alignToSource(taskPath(task, `original.${task.format}`), editedPath);
+          writeFileSync(editedPath, png);
+          update(task, { aligned: true, alignment: { stretch: measure.stretch, correlation: measure.correlation } });
+        }
+        for (const [map, file] of Object.entries(task.sourceMaps)) {
+          writeFileSync(taskPath(task, `${map}.png`),
+            await sharp(taskPath(task, file)).resize(task.width, task.height, { fit: "fill" }).png().toBuffer());
+        }
+        writeFileSync(taskPath(task, "basecolor.png"), readFileSync(editedPath));
+        return update(task, { status: "completed", hasEdited: true, error: null });
+      }
+      if (task.outputMode === "edit-only") {
+        return update(task, { status: "completed", hasEdited: true, error: null });
+      }
+      update(task, { status: "generating", hasEdited: true });
+      const edited = readFileSync(editedPath);
+      let maps;
+      if (demo) {
+        maps = await demoMaps(edited);
+      } else {
+        if (!task.promptId) update(task, { promptId: await providers.submit(edited, task.id) });
+        maps = await providers.outputs(task.promptId);
+      }
+      for (const map of mapIds) writeFileSync(taskPath(task, `${map}.png`), maps[map]);
+      update(task, { status: "completed", error: null });
+    } catch (error) {
+      update(task, {
+        status: "failed",
+        // When 沿用原贴图 was refused the edit itself is still worth looking at.
+        hasEdited: existsSync(editedPath),
+        error: error.message || "处理失败",
+        promptId: error.terminal ? null : task.promptId,
+      });
+    }
+  }
+
+  async function drain() {
+    if (running) return;
+    running = true;
+    try {
+      for (let task = tasks.find(item => item.status === "queued"); task; task = tasks.find(item => item.status === "queued")) {
+        await processTask(task);
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  function kick() {
+    void drain().catch(error => console.error("PBRMAX queue:", error.message));
+  }
+
+  // Keep completed edit checkpoints when the local server is restarted.
+  const interrupted = tasks.filter(task => ["editing", "generating", "queued"].includes(task.status));
+  if (interrupted.length) {
+    for (const task of interrupted) {
+      task.status = "failed";
+      task.error = "本地服务已重启，点击重试继续此任务";
+    }
+    save();
+  }
+  // Tasks from before projects existed were each started on their own, so each one becomes a project. A texture
+  // that had never been started was imported on its own as well, so it gets a project of its own, named after
+  // the moment it arrived.
+  const orphans = tasks.filter(task => !task.projectId);
+  for (const task of orphans) {
+    const project = newProject({
+      name: defaultName(task.createdAt ?? Date.now()), prompt: task.prompt,
+      outputMode: task.status === "draft" ? null : task.outputMode ?? "pbr", createdAt: task.createdAt ?? Date.now(),
+    });
+    task.projectId = project.id;
+  }
+  if (orphans.length) save();
+  // A project without textures has nothing to show or download; earlier versions could leave such empty ones behind.
+  for (const project of projects.filter(item => !tasks.some(task => task.projectId === item.id))) dropProject(project.id);
+
+  async function download(res, jobs, prefix = "pbrmax-materials") {
+    if (!jobs.length) throw new HttpError(409, "没有可打包的已完成贴图");
+    const zip = new JSZip();
+    for (const task of jobs) {
+      const folder = zip.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`);
+      // 沿用原贴图 ships what the package came with, including maps outside the five the workbench previews.
+      const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
+        .filter(map => existsSync(taskPath(task, `${map}.png`)));
+      const outputMaps = task.outputMode === "edit-only" ? [] : task.outputMode === "reuse-maps" ? keptMaps : mapIds;
+      folder.file("edited.png", createReadStream(taskPath(task, "edited.png")));
+      for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(taskPath(task, `${map}.png`)));
+      folder.file("material.json", JSON.stringify({
+        sourceFile: task.name,
+        sourceUrl: task.sourceUrl || null,
+        sourceLicense: Object.hasOwn(task, "sourceLicense") ? task.sourceLicense
+          : task.licenseConfirmation === "provided-by-importer" ? "CC0-1.0" : null,
+        ...(task.sourceArchive ? { sourceArchive: task.sourceArchive, archiveEntry: task.archiveEntry } : {}),
+        licenseConfirmation: task.licenseConfirmation,
+        prompt: task.prompt,
+        mode: task.mode,
+        outputMode: task.outputMode ?? "pbr",
+        imageEditor: task.mode === "demo" ? "local-demo" : task.model,
+        ...(task.editor ? { imageProvider: task.editor } : {}),
+        mapGenerator: !outputMaps.length ? null : task.mode === "demo" && task.outputMode !== "reuse-maps" ? "local-demo"
+          : task.outputMode === "reuse-maps" ? "source-package" : "Comfy Tatami",
+        ...(task.alignment ? { editAlignment: {
+          verticalStretch: Number(task.alignment.stretch.toFixed(5)),
+          structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
+        maps: outputMaps,
+      }, null, 2));
+    }
+    const entry = jobs.length === 1 ? `pbrmax-${jobs[0].id.slice(0, 8)}` : prefix;
+    res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${entry}.zip"` });
+    const stream = zip.generateNodeStream({ streamFiles: true });
+    stream.on("error", error => res.destroy(error));
+    res.on("close", () => stream.destroy());
+    stream.pipe(res);
+  }
+
+  return async function batchApi(req, res, next) {
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    if (!pathname.startsWith("/batch-api/")) return next();
+
+    try {
+      const method = req.method;
+      if (["POST", "PATCH", "DELETE"].includes(method) && req.headers["sec-fetch-site"] === "cross-site") {
+        throw new HttpError(403, "请从本地工作台提交任务");
+      }
+      if (method === "GET" && pathname === "/batch-api/status") {
+        probeComfy();
+        return json(res, 200, {
+          mode: demo ? "demo" : "live",
+          model: providers.model,
+          imageEditor: providers.imageEditor,
+          imageConfigError: demo ? null : providers.imageConfigError,
+          // What 整套 PBR still needs; demo mode generates maps locally.
+          comfy: demo ? null : {
+            url: providers.comfyUrl, ...providers.requirements,
+            ...(comfyProbe.result ?? { state: "checking", message: null, missingNodes: [], missingModels: [] }),
+          },
+        });
+      }
+      if (method === "GET" && pathname === "/batch-api/tasks") {
+        return json(res, 200, tasks.map(publicTask));
+      }
+      if (method === "GET" && pathname === "/batch-api/projects") {
+        // Newest first. Imported projects are filed in that order already; migrated ones are sorted here.
+        return json(res, 200, projects.toSorted((a, b) => b.createdAt - a.createdAt).map(publicProject));
+      }
+      const projectRoute = /^\/batch-api\/projects\/([\da-f-]{36})\/download$/.exec(pathname);
+      if (projectRoute) {
+        const project = projects.find(item => item.id === projectRoute[1]);
+        if (!project) throw new HttpError(404, "项目不存在");
+        if (method !== "GET") throw new HttpError(404, "请求不存在");
+        return await download(res, tasks.filter(task => task.projectId === project.id && task.status === "completed"),
+          `pbrmax-project-${project.id.slice(0, 8)}`);
+      }
+      const editId = projectIdPattern.test(pathname.split("/").at(-1) ?? "") ? pathname.split("/").at(-1) : "";
+      if (pathname === `/batch-api/projects/${editId}` && ["PATCH", "DELETE"].includes(method)) {
+        const project = projects.find(item => item.id === editId);
+        if (!project) throw new HttpError(404, "项目不存在");
+        const own = tasks.filter(task => task.projectId === project.id);
+        if (method === "PATCH") {
+          if (req.headers["content-type"] !== "application/json") throw new HttpError(415, "请求格式无效");
+          let payload;
+          try { payload = JSON.parse(await readBody(req, 16 * 1024)); } catch { throw new HttpError(400, "请求格式无效"); }
+          const next = {};
+          if (payload?.name !== undefined) {
+            if (typeof payload.name !== "string" || !payload.name.trim()) throw new HttpError(400, "项目名称不能为空");
+            if (payload.name.trim().length > 60) throw new HttpError(400, "项目名称最多 60 个字");
+            next.name = payload.name.trim();
+          }
+          if (payload?.prompt !== undefined || payload?.outputMode !== undefined) {
+            if (own.some(task => task.status !== "draft")) throw new HttpError(409, "项目已经开始处理，指令不能再修改");
+            if (payload.prompt !== undefined) {
+              if (typeof payload.prompt !== "string" || payload.prompt.length > 2000) throw new HttpError(400, "修改指令最多 2000 字");
+              next.prompt = payload.prompt;
+            }
+            if (payload.outputMode !== undefined) {
+              if (!["edit-only", "pbr", "reuse-maps"].includes(payload.outputMode)) throw new HttpError(400, "请选择有效的输出方式");
+              next.outputMode = payload.outputMode;
+            }
+          }
+          if (!Object.keys(next).length) throw new HttpError(400, "没有要修改的内容");
+          Object.assign(project, next);
+          save();
+          return json(res, 200, publicProject(project));
+        }
+        // Running work has no cancel yet; deleting under it would leave the queue pointing at nothing.
+        if (own.some(task => runningStates.includes(task.status))) throw new HttpError(409, "项目正在处理，完成后再删除");
+        trash(project, own);
+        for (let index = tasks.length - 1; index >= 0; index--) if (tasks[index].projectId === project.id) tasks.splice(index, 1);
+        projects.splice(projects.indexOf(project), 1);
+        save();
+        return json(res, 200, { ok: true });
+      }
+      if (method === "POST" && ["/batch-api/tasks", "/batch-api/import-zip"].includes(pathname)) {
+        const name = filenameHeader(req, "x-pbr-filename");
+        if (!validFilename(name)) throw new HttpError(400, "文件名无效");
+        const license = filenameHeader(req, "x-pbr-license");
+        if (license && !sourceLicenses.includes(license)) throw new HttpError(400, "素材许可选项无效");
+        // Every import founds a project of its own, unless the request names one that has not been started:
+        // files picked in one go are one project.
+        const requested = String(req.headers["x-pbr-project"] ?? "");
+        let project;
+        if (requested) {
+          project = projectIdPattern.test(requested) ? projects.find(item => item.id === requested) : undefined;
+          if (!project) throw new HttpError(404, "项目不存在");
+          if (tasks.some(task => task.projectId === project.id && task.status !== "draft")) {
+            throw new HttpError(409, "项目已经开始处理，不能再加入贴图");
+          }
+        } else project = newProject();
+        const fields = {
+          name,
+          projectId: project.id,
+          sourceUrl: sourceUrl(filenameHeader(req, "x-pbr-source")),
+          sourceLicense: license || null,
+        };
+        if (pathname === "/batch-api/import-zip") {
+          let result;
+          try {
+            result = await importZip(await readBody(req, maxZipBytes), fields);
+          } catch (error) {
+            if (!requested) dropProject(project.id);
+            throw error;
+          }
+          if (!result.tasks.length) dropProject(project.id);
+          return json(res, result.tasks.length ? 201 : 200, { ...result, projectId: project.id });
+        }
+        try {
+          return json(res, 201, await importImage(await readBody(req, maxImageBytes), fields));
+        } catch (error) {
+          if (!requested) dropProject(project.id);
+          throw error;
+        }
+      }
+      if (method === "POST" && pathname === "/batch-api/start") {
+        if (req.headers["content-type"] !== "application/json") throw new HttpError(415, "请求格式无效");
+        const body = await readBody(req, 128 * 1024);
+        let payload;
+        try { payload = JSON.parse(body); } catch { throw new HttpError(400, "请求格式无效"); }
+        const prompt = typeof payload?.prompt === "string" ? payload.prompt.trim() : "";
+        const outputMode = payload?.outputMode ?? "pbr";
+        if (!prompt || prompt.length > 2000) throw new HttpError(400, "请输入 1–2000 字的修改指令");
+        if (!Array.isArray(payload.ids) || !payload.ids.length) throw new HttpError(400, "请先导入贴图");
+        if (!["edit-only", "pbr", "reuse-maps"].includes(outputMode)) throw new HttpError(400, "请选择有效的输出方式");
+        const ids = new Set(payload.ids);
+        const picked = tasks.filter(task => ids.has(task.id) && task.status === "draft");
+        if (!picked.length) throw new HttpError(409, "没有待启动的任务");
+        // A project runs once, as a whole: the textures must come from one project that has not been started.
+        const projectId = picked[0].projectId;
+        if (picked.some(task => task.projectId !== projectId)) throw new HttpError(400, "一次只能启动同一个项目里的贴图");
+        const project = projects.find(item => item.id === projectId);
+        if (!project) throw new HttpError(409, "项目不存在");
+        if (tasks.some(task => task.projectId === projectId && task.status !== "draft")) {
+          throw new HttpError(409, "这个项目已经处理过");
+        }
+        const chosen = tasks.filter(task => task.projectId === projectId && task.status === "draft");
+        // 沿用原贴图 needs no ComfyUI.
+        if (!demo && outputMode !== "reuse-maps") await providers.check({ includeMaps: outputMode === "pbr" })
+          .catch(error => { throw new HttpError(503, error.message); });
+        if (outputMode === "reuse-maps" && chosen.some(task => !Object.keys(task.sourceMaps ?? {}).length)) {
+          throw new HttpError(400, "沿用原贴图需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。");
+        }
+        Object.assign(project, { prompt, outputMode, startedAt: Date.now() });
+        for (const task of chosen) Object.assign(task, { status: "queued", prompt, outputMode, error: null });
+        save();
+        json(res, 202, { count: chosen.length, projectId: project.id });
+        return kick();
+      }
+      if (method === "GET" && pathname === "/batch-api/download") {
+        return await download(res, tasks.filter(task => task.status === "completed"));
+      }
+      // Only a draft that was never started can be removed; anything that ran belongs to a project.
+      const removeRoute = method === "DELETE" && /^\/batch-api\/tasks\/[\da-f-]{36}$/.test(pathname);
+      if (removeRoute) {
+        const index = tasks.findIndex(task => task.id === pathname.split("/").at(-1));
+        if (index < 0) throw new HttpError(404, "任务不存在");
+        if (tasks[index].status !== "draft") throw new HttpError(409, "只能移除未开始的任务");
+        const [task] = tasks.splice(index, 1);
+        trash(projects.find(item => item.id === task.projectId), [task]);
+        save();
+        dropProject(task.projectId);
+        return json(res, 200, { ok: true });
+      }
+
+      const route = /^\/batch-api\/tasks\/([\da-f-]{36})\/(retry|download|image\/(?:original|edited|basecolor|normal|height|roughness|ao))$/.exec(pathname);
+      const task = route && tasks.find(item => item.id === route[1]);
+      if (!task) throw new HttpError(404, "任务不存在");
+
+      if (method === "POST" && route[2] === "retry") {
+        if (!demo && task.outputMode !== "reuse-maps") await providers.check({ includeMaps: task.outputMode !== "edit-only" })
+          .catch(error => { throw new HttpError(503, error.message); });
+        if (task.status !== "failed") throw new HttpError(409, "此任务当前无法重试");
+        update(task, { status: "queued", error: null });
+        json(res, 202, publicTask(task));
+        return kick();
+      }
+      if (method === "GET" && route[2] === "download") {
+        return await download(res, task.status === "completed" ? [task] : []);
+      }
+      if (method === "GET" && route[2].startsWith("image/")) {
+        const name = route[2].slice(6);
+        if (name !== "original" && (name === "edited" ? !task.hasEdited
+          : task.status !== "completed" || task.outputMode === "edit-only")) {
+          throw new HttpError(404, "贴图还未生成");
+        }
+        const format = name === "original" ? task.format : "png";
+        const file = taskPath(task, `${name}.${format}`);
+        if (!existsSync(file)) throw new HttpError(404, "文件不存在");
+        res.writeHead(200, { "Content-Type": types[format], "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" });
+        const stream = createReadStream(file);
+        stream.on("error", error => res.destroy(error));
+        res.on("close", () => stream.destroy());
+        return stream.pipe(res);
+      }
+      throw new HttpError(404, "请求不存在");
+    } catch (error) {
+      if (res.headersSent) return res.destroy();
+      if (!error.status) console.error("PBRMAX server:", error.message);
+      return json(res, error.status || 500, { error: error.status ? error.message : "本地服务出错" });
+    }
+  };
+}

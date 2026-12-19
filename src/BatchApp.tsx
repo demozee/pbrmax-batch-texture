@@ -1,0 +1,903 @@
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Folders, Grid2X2,
+  House, Image as ImageIcon, Layers3, LoaderCircle, Package, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
+  Trash2, Upload, X,
+} from "lucide-react";
+import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense } from "./batchApi";
+import { cases, type Case } from "./cases";
+import type { PreviewShape } from "./components/MaterialViewport";
+import "./batch.css";
+
+const MaterialViewport = lazy(() => import("./components/MaterialViewport"));
+
+const maps: { id: MapId; label: string }[] = [
+  { id: "basecolor", label: "底色" },
+  { id: "normal", label: "法线" },
+  { id: "height", label: "高度" },
+  { id: "roughness", label: "粗糙度" },
+  { id: "ao", label: "环境遮蔽" },
+];
+
+const stages: Record<BatchTask["status"], string> = {
+  draft: "待开始", queued: "排队中", editing: "改图中", generating: "生成贴图中", completed: "已完成", failed: "失败",
+};
+
+type Sample = {
+  id: string; name: string; filename: string; source: string; color: string;
+  maps?: Partial<Record<MapId, string>>;
+};
+const tiles = "/samples/tiles066";
+const samples: Sample[] = [
+  {
+    id: "tiles066", name: "六角陶砖", filename: "Tiles066_Color.jpg",
+    source: "https://ambientcg.com/a/Tiles066", color: `${tiles}/Color.jpg`,
+    maps: {
+      basecolor: `${tiles}/Color.jpg`, normal: `${tiles}/NormalGL.jpg`,
+      height: `${tiles}/Displacement.jpg`, roughness: `${tiles}/Roughness.jpg`,
+      ao: `${tiles}/AmbientOcclusion.jpg`,
+    },
+  },
+  {
+    id: "fabric030", name: "细纹织物", filename: "Fabric030_Color.jpg",
+    source: "https://ambientcg.com/a/Fabric030", color: "/samples/Fabric030_Color.jpg",
+  },
+  {
+    id: "wood051", name: "深色木纹", filename: "Wood051_Color.jpg",
+    source: "https://ambientcg.com/a/Wood051", color: "/samples/Wood051_Color.jpg",
+  },
+  {
+    id: "roofing012", name: "红陶屋瓦", filename: "RoofingTiles012A_Color.jpg",
+    source: "https://ambientcg.com/a/RoofingTiles012A", color: "/samples/RoofingTiles012A_Color.jpg",
+  },
+  {
+    id: "metal064", name: "锈蚀金属", filename: "Metal064_Color.jpg",
+    source: "https://ambientcg.com/a/Metal064", color: "/samples/Metal064_Color.jpg",
+  },
+];
+
+const samplePrompt = "将材质改为中性冷灰色，保留原有纹理比例、接缝位置和表面细节，使四边可以连续平铺。";
+// A project holding only these was opened by a click on 示例材质 or a case, not by the user's own files.
+const builtInSources = new Set([...samples, ...cases].map(item => item.source));
+const emptyMaps: Partial<Record<MapId, string>> = {};
+type Surface = "auto" | "original" | "edited" | MapId;
+type ViewMode = "material" | "single" | "tiled";
+type ImageView = { id: Exclude<Surface, "auto">; label: string; url?: string | null };
+type Page = "home" | "create" | "projects";
+
+function active(task: BatchTask) {
+  return ["queued", "editing", "generating"].includes(task.status);
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "请求失败";
+}
+
+function timeLabel(time: number) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = new Date(time);
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const outputLabel = (mode: OutputMode | null) => mode === "edit-only" ? "仅改图" : mode === "reuse-maps" ? "沿用原贴图" : "整套 PBR";
+
+// A project is unfinished until it runs once; it then passes through 处理中 to 已完成 or 有失败.
+function projectState(project: Project) {
+  return !project.started ? "未开始" : project.active ? "处理中" : project.failed ? "有失败" : "已完成";
+}
+
+function Preview({ url, label, tiled }: { url: string; label: string; tiled: boolean }) {
+  const [ratio, setRatio] = useState(1);
+  const [unavailable, setUnavailable] = useState(false);
+  if (unavailable) return <div className="preview-missing"><CircleAlert size={18} /> 图片加载失败</div>;
+  return (
+    <div className={`preview-image ${tiled ? "tiled" : ""}`} style={{ aspectRatio: ratio, "--image-ratio": ratio } as CSSProperties}>
+      {Array.from({ length: tiled ? 4 : 1 }, (_, index) => (
+        <img key={index} src={url} alt={index === 0 ? label : ""}
+          onError={() => setUnavailable(true)}
+          onLoad={index === 0 ? event => {
+            const image = event.currentTarget;
+            if (image.naturalHeight) setRatio(image.naturalWidth / image.naturalHeight);
+          } : undefined}
+          draggable={false}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TextureTile({ image, selected, onSelect }: {
+  image: ImageView; selected: boolean; onSelect: () => void;
+}) {
+  return (
+    <button type="button" className="batch-map" disabled={!image.url} onClick={onSelect}
+      aria-pressed={selected} aria-label={`预览${image.label}`}>
+      <span className="batch-map-image">
+        {image.url ? <img src={image.url} alt="" loading="lazy" /> : <ScanLine size={18} strokeWidth={1.35} />}
+      </span>
+      <span>{image.label}</span>
+    </button>
+  );
+}
+
+function Connection({ status, error }: { status?: ServiceStatus; error: string }) {
+  return (
+    <>
+      <div className={`connection ${status?.mode === "demo" ? "demo" : ""}`}
+        title={status?.mode === "demo" ? "演示任务由本地图像处理生成。" : undefined}>
+        <span aria-hidden="true" />
+        {error ? "服务断开" : status?.mode === "demo" ? "本地演示" : status ? status.imageConfigError ? "接口待配置" : "真实接口" : "正在连接"}
+      </div>
+      {error && <div className="batch-alert" role="alert">{error}</div>}
+    </>
+  );
+}
+
+function ChannelToggles({ textureMaps, hidden, visible, onToggle }: {
+  textureMaps: Partial<Record<MapId, string>>; hidden: MapId[]; visible: boolean; onToggle: (id: MapId) => void;
+}) {
+  if (!visible) return null;
+  return (
+    <section className="inspector-group">
+      <h3 className="field-label">3D 预览通道 <span>仅影响预览</span></h3>
+      {maps.map(({ id, label }) => {
+        const fallback = id === "height" && textureMaps.normal && !hidden.includes("normal");
+        const available = id === "basecolor" || Boolean(textureMaps[id]);
+        return <label className="channel-row" key={id}>
+          {label}{fallback && <small>关闭法线后使用</small>}
+          <input type="checkbox" role="switch" disabled={!available || Boolean(fallback)}
+            checked={available && !fallback && !hidden.includes(id)}
+            onChange={() => onToggle(id)} />
+        </label>;
+      })}
+    </section>
+  );
+}
+
+// A self-contained brief an AI coding agent can follow to install ComfyUI and the Tatami weights.
+function setupPrompt(comfy: ComfySetup) {
+  const files = [...comfy.models].sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+  const loaders = [...new Set(comfy.models.map(model => model.loader))];
+  return [
+    "请帮我安装并配置 ComfyUI，让它能运行「Comfy Tatami: Image to Material」贴图生成，供我本机的 PBRMAX 批量贴图工作台通过 HTTP API 调用。",
+    "如果不想借助 AI 助手，也可以直接运行工作台项目里的 scripts/install_comfy_tatami.py，它会完成下面的安装、下载和核对。",
+    "",
+    "一、目标",
+    "1. 安装最新版 ComfyUI（https://github.com/comfyanonymous/ComfyUI），能用本机 GPU 运行。",
+    "2. 下载 Comfy Tatami 需要的全部权重，文件名和目录必须与第三节完全一致，因为工作流按文件名引用。",
+    `3. 启动 ComfyUI，并让它监听 ${comfy.url}。`,
+    "4. 按第五节逐项验收，全部通过后再告诉我完成。",
+    "",
+    "二、权重来源",
+    "Hugging Face 仓库 Comfy-Org/Comfy-Tatami（Apache-2.0 许可）。仓库的目录结构与 ComfyUI 的 models 目录一致，整仓下载到 models 目录即可：",
+    '  hf download Comfy-Org/Comfy-Tatami --local-dir <ComfyUI 目录>/models --exclude "examples/*"',
+    "网络不通时可先设置环境变量 HF_ENDPOINT=https://hf-mirror.com。",
+    "",
+    "三、需要的文件（相对 ComfyUI 的 models 目录）",
+    ...files.map(model => `  ${model.folder}/${model.name}`),
+    "",
+    "四、需要的节点",
+    "按官方模板，工作流只用到 ComfyUI 本体的节点。ComfyUI 版本要足够新，以下节点都必须存在：",
+    `  ${comfy.nodes.join(", ")}`,
+    "如果某个节点不存在，先把 ComfyUI 升级到最新版；不要安装来源不明的第三方节点。",
+    "",
+    "五、验收",
+    `1. curl -s ${comfy.url}/object_info 能返回 JSON。`,
+    "2. 返回的顶层键包含第四节列出的每一个节点。",
+    "3. 下列节点可选的文件列表包含对应的文件名：",
+    ...loaders.map(loader => `   - ${loader}：${comfy.models.filter(model => model.loader === loader).map(model => model.name).join("、")}`),
+    ...(comfy.state === "incomplete" ? ["4. 工作台刚才检测到：" + comfy.message + "。请优先补齐这些。"] : []),
+    "",
+    "六、收尾",
+    `- 如果 ComfyUI 的地址不是 ${comfy.url}，把工作台项目 .env 里的 COMFY_URL 改成实际地址，例如局域网 GPU 主机 http://192.168.1.10:8188。不要改动 .env 里的其它内容，也不要把其中的密钥输出到任何地方。`,
+    "- 工作台处理任务时 ComfyUI 必须处于运行状态。",
+    "- 工作台使用的 API 工作流在项目的 server/workflows/tatami-api.json：节点 99 是输入图，输出节点 69 底色、91 法线、82 高度、66 粗糙度、79 环境遮蔽，可用于端到端试跑。",
+  ].join("\n");
+}
+
+// One case as a small stage: the material as it came in, the instruction that was typed, and what came out.
+function CaseStage({ item, disabled, onPick }: { item: Case; disabled: boolean; onPick: () => void }) {
+  return (
+    <button type="button" className="case-stage" onClick={onPick} disabled={disabled} aria-label={`照这个案例生成：${item.title}`}>
+      <span className="case-floor" aria-hidden="true" />
+      <span className="stage-orb">
+        <img src={item.before} alt={`${item.title} 原图`} width={800} height={800} />
+        <span className="stage-caption">原图</span>
+      </span>
+      <span className="stage-flow" aria-hidden="true"><ArrowRight size={15} /></span>
+      <span className="stage-middle">
+        <span className="stage-title">{item.title}</span>
+        <span className="stage-tags">{item.tags.map(tag => <em key={tag}>{tag}</em>)}</span>
+        <span className="stage-bubble"><Sparkles size={15} aria-hidden="true" /><span>{item.prompt}</span></span>
+        <span className="stage-cta">用这个例试试 <ArrowRight size={13} aria-hidden="true" /></span>
+      </span>
+      <span className="stage-orb is-after">
+        <img src={item.after} alt={`${item.title} 结果`} width={800} height={800} loading="lazy" />
+        <span className="stage-caption">结果</span>
+      </span>
+    </button>
+  );
+}
+
+function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
+  const [note, setNote] = useState("");
+  if (comfy.state === "ok") return null;
+  const prompt = setupPrompt(comfy);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setNote("已复制。把这段话粘贴给你用的 AI 编程助手即可。");
+    } catch {
+      setNote("浏览器没有允许自动复制。请展开「查看指令内容」，全选后手动复制。");
+    }
+  }
+  const title = comfy.state === "checking" ? "正在检测 ComfyUI…"
+    : comfy.state === "unreachable" ? "未检测到 ComfyUI，整套 PBR 需要先安装"
+    : "ComfyUI 已连接，但贴图生成环境还不完整";
+  return (
+    <div className={`comfy-notice ${comfy.state}`} role="status">
+      <CircleAlert size={15} />
+      <div>
+        <strong>{title}</strong>
+        {comfy.state !== "checking" && <>
+          <p>{comfy.state === "unreachable"
+            ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。安装前可以先用「仅改图」。`
+            : `${comfy.message}。补齐后即可使用整套 PBR。`}</p>
+          <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> 复制安装指令</button>
+          <details className="setup-details"><summary>查看指令内容</summary>
+            <textarea readOnly value={prompt} aria-label="安装指令" onFocus={event => event.currentTarget.select()} />
+          </details>
+          {note && <p className="action-note">{note}</p>}
+        </>}
+      </div>
+    </div>
+  );
+}
+
+// A name is edited in place: Enter or leaving the field saves it, Escape keeps the old one.
+function NameField({ value, onSave, onDone }: { value: string; onSave: (name: string) => Promise<void>; onDone: () => void }) {
+  const [name, setName] = useState(value);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    const next = name.trim();
+    if (!next || next === value) { onDone(); return; }
+    setSaving(true);
+    setError("");
+    try { await onSave(next); onDone(); } catch (error) { setError(errorText(error)); setSaving(false); }
+  }
+  return (
+    <span className="name-field">
+      <input className="batch-field" value={name} maxLength={60} autoFocus disabled={saving} aria-label="项目名称"
+        onChange={event => setName(event.target.value)} onBlur={() => { if (!saving) void save(); }}
+        onKeyDown={event => {
+          if (event.key === "Enter") { event.preventDefault(); void save(); }
+          if (event.key === "Escape") { event.preventDefault(); onDone(); }
+        }} />
+      {error && <span className="name-field-error" role="alert">{error}</span>}
+    </span>
+  );
+}
+
+// The open project's name in the inspector heading, with its rename control.
+function ProjectName({ project, onRename }: { project: Project; onRename: (name: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  if (editing) return <NameField value={project.name} onSave={onRename} onDone={() => setEditing(false)} />;
+  return (
+    <h2 className="project-name"><span title={project.name}>{project.name}</span>
+      <button type="button" className="icon-action" aria-label="重命名项目" title="重命名" onClick={() => setEditing(true)}><Pencil size={13} /></button>
+    </h2>
+  );
+}
+
+function ProjectCard({ project, onOpen, onRename, onDelete }: {
+  project: Project; onOpen: () => void; onRename: (name: string) => Promise<void>; onDelete: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"view" | "rename" | "confirm">("view");
+  const [error, setError] = useState("");
+  // One to three results sit in a row; four form a 2×2 mosaic.
+  const columns = project.covers.length > 3 ? 2 : Math.max(project.covers.length, 1);
+  // Running work cannot be deleted; the server refuses it, so the button says so up front.
+  const locked = project.active > 0;
+  async function remove() {
+    setError("");
+    try { await onDelete(); } catch (error) { setError(errorText(error)); }
+  }
+  return (
+    <article className="project-card">
+      <button type="button" className="project-cover" onClick={onOpen} aria-label={`打开项目：${project.name}`}
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {project.covers.map(url => <img key={url} src={url} alt="" loading="lazy" />)}
+      </button>
+      <div className="project-info">
+        {mode === "rename" ? <NameField value={project.name} onSave={onRename} onDone={() => setMode("view")} />
+          : mode === "confirm" ? <div className="project-confirm">
+            <p>删除「{project.name}」？贴图和结果会移到数据目录的 trash 文件夹。</p>
+            <span className="project-confirm-actions">
+              <button type="button" className="batch-button quiet" onClick={() => setMode("view")}>取消</button>
+              <button type="button" className="batch-button danger" onClick={() => void remove()}><Trash2 size={14} /> 删除</button>
+            </span>
+            {error && <p className="project-confirm-error" role="alert">{error}</p>}
+          </div>
+          : <button type="button" className="project-summary" onClick={onOpen}>
+            <strong title={project.name}>{project.name}</strong>
+            <span className="project-meta">
+              <span>{project.total} 张</span><span className="meta-dot" />
+              {project.outputMode && <><span>{outputLabel(project.outputMode)}</span><span className="meta-dot" /></>}
+              <span>{timeLabel(project.createdAt)}</span>
+            </span>
+            <span className="project-meta">
+              <span className={`project-state ${project.started && project.active ? "active" : project.failed ? "failed" : ""}`}>{projectState(project)}</span>
+              {project.total > 1 && project.started && <span>· {project.completed}/{project.total} 已完成</span>}
+            </span>
+          </button>}
+      </div>
+      {mode === "view" && <div className="project-actions">
+        <button type="button" className="icon-action" aria-label="重命名" title="重命名" onClick={() => setMode("rename")}><Pencil size={13} /></button>
+        <button type="button" className="icon-action" aria-label="删除" title={locked ? "处理中，完成后再删除" : "删除"} disabled={locked}
+          onClick={() => setMode("confirm")}><Trash2 size={13} /></button>
+      </div>}
+    </article>
+  );
+}
+
+// One texture of the open project as a thumbnail in the toolbar; its state shows as a small badge.
+function TextureChip({ task, selected, removable, onSelect, onRemove }: {
+  task: BatchTask; selected: boolean; removable: boolean; onSelect: () => void; onRemove: () => void;
+}) {
+  return (
+    <span className="texture-chip">
+      <button type="button" className="texture-chip-button" aria-pressed={selected} aria-label={`${task.name} · ${stages[task.status]}`}
+        title={task.name} onClick={onSelect}>
+        <img src={task.editedUrl || task.originalUrl} alt="" loading="lazy" />
+        {task.status === "completed" ? <Check size={10} className="texture-chip-state" />
+          : active(task) ? <LoaderCircle size={10} className="texture-chip-state spinning" />
+          : task.status === "failed" ? <CircleAlert size={10} className="texture-chip-state failed" /> : null}
+      </button>
+      {removable && <button type="button" className="texture-chip-remove" aria-label={`移除 ${task.name}`} title="移除这张贴图" onClick={onRemove}>
+        <X size={10} strokeWidth={2.4} />
+      </button>}
+    </span>
+  );
+}
+
+export default function BatchApp() {
+  const [jobs, setJobs] = useState<BatchTask[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [status, setStatus] = useState<ServiceStatus>();
+  const [serverError, setServerError] = useState("");
+  const [page, setPage] = useState<Page>("home");
+  const [openId, setOpenId] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [sample, setSample] = useState<Sample>(samples[0]);
+  const [surface, setSurface] = useState<Surface>("auto");
+  const [viewMode, setViewMode] = useState<ViewMode>("material");
+  const [shape, setShape] = useState<PreviewShape>("cylinder");
+  const [hiddenMaps, setHiddenMaps] = useState<MapId[]>([]);
+  const [repeat, setRepeat] = useState(1);
+  const [reset, setReset] = useState(0);
+  const [hinted, setHinted] = useState(false);
+  const [library, setLibrary] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const [outputMode, setOutputMode] = useState<OutputMode>("pbr");
+  const [busy, setBusy] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [errors, setErrors] = useState<string[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const inFlight = useRef(false);
+  const pollGeneration = useRef(0);
+  // Set while 开始 is being sent, so the instruction is not saved to a project that is already running.
+  const starting = useRef(false);
+  // The open project's id as of the latest render, for use after an await.
+  const openIdRef = useRef(openId);
+  openIdRef.current = openId;
+  // Set once the first load has been looked at, so a project the user closed on purpose is not put back.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !status) return;
+    resumed.current = true;
+    // Work in progress should survive a reload: the newest project that has not run is back on the canvas
+    // when the user comes to 生成. The app still opens on Home.
+    const waiting = projects.find(project => !project.started);
+    if (waiting) { setOpenId(waiting.id); setSelectedId(jobs.find(task => task.projectId === waiting.id)?.id ?? ""); }
+  }, [projects, status, jobs]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const generation = pollGeneration.current;
+      try {
+        const [tasks, list, state] = await Promise.all([
+          batchApi.list(controller.signal), batchApi.projects(controller.signal), batchApi.status(controller.signal),
+        ]);
+        if (generation === pollGeneration.current) setJobs(tasks);
+        setProjects(list);
+        setStatus(state);
+        setServerError("");
+      } catch (error) {
+        if (!controller.signal.aborted) setServerError(errorText(error));
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 1500);
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, []);
+
+  function record(task: BatchTask) {
+    pollGeneration.current++;
+    setJobs(previous => previous.some(item => item.id === task.id)
+      ? previous.map(item => item.id === task.id ? task : item)
+      : [...previous, task]);
+  }
+
+  function showTask(id: string) {
+    setSelectedId(id);
+    setSurface("auto");
+    setLibrary(false);
+  }
+
+  // A library sample is looked at on its own, so the open project makes room for it; it stays in 项目.
+  function showSample(next: Sample) {
+    setSample(next);
+    setOpenId("");
+    setSelectedId("");
+    setSurface("auto");
+    setViewMode("material");
+    setLibrary(false);
+  }
+
+  // The create page is the open project: its textures, its instruction and its results.
+  function openProject(id: string) {
+    setOpenId(id);
+    setPage("create");
+    setViewMode("material");
+    setNotice("");
+    showTask(jobs.find(task => task.projectId === id)?.id ?? "");
+  }
+
+  // A case opens a project of its own, with its source image, instruction and output mode. It takes the place of a
+  // project that an earlier case or 示例材质 opened and the user has not run, so trying cases does not pile them up.
+  async function applyCase(item: Case) {
+    const previous = open && !open.started && projectTasks.length
+      && projectTasks.every(task => task.sourceLicense === "CC0-1.0" && builtInSources.has(task.sourceUrl)) ? open.id : "";
+    const created = await importEntries([{ label: item.title, source: item.sourceUrl, license: "CC0-1.0", read: async () => {
+      const response = await fetch(item.source);
+      if (!response.ok) throw new Error("案例原图无法读取");
+      return new File([await response.blob()], item.filename, { type: "image/jpeg" });
+    } }], { prompt: item.prompt, outputMode: item.outputMode });
+    // The new project is already open by now, so the replaced one must not close it on its way out.
+    if (created && previous && previous !== created) await deleteProject(previous, false).catch(() => {});
+  }
+
+  function toggleMap(id: MapId) {
+    setHiddenMaps(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]);
+  }
+
+  async function action(label: string, work: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(label);
+    setErrors([]);
+    setNotice("");
+    try {
+      await work();
+    } catch (error) {
+      setErrors([errorText(error)]);
+    } finally {
+      inFlight.current = false;
+      setBusy("");
+    }
+  }
+
+  // One import founds one project: the first file creates it and the rest of the same import name it. The
+  // instruction on the form travels with it, so a prompt typed before the file arrived is not lost.
+  async function importEntries(entries: { label: string; source: string; license: SourceLicense; read: () => Promise<File> }[],
+    settings: { prompt: string; outputMode: OutputMode }) {
+    if (!entries.length) return "";
+    let created = "";
+    await action("正在导入", async () => {
+      const added: BatchTask[] = [];
+      const failures = [];
+      let skipped = 0, kept = 0, name = "";
+      for (const entry of entries) {
+        try {
+          const result = await batchApi.upload(await entry.read(), entry.source, entry.license, created);
+          created ||= result.tasks[0]?.projectId ?? "";
+          added.push(...result.tasks);
+          for (const task of result.tasks) record(task);
+          skipped += result.skipped;
+          kept += result.kept ?? 0;
+          failures.push(...result.issues.map(issue => `${entry.label} / ${issue.path}：${issue.error}`));
+        } catch (error) {
+          failures.push(`${entry.label}：${errorText(error)}`);
+        }
+      }
+      if (created) {
+        try {
+          const project = await batchApi.updateProject(created, settings);
+          name = project.name;
+          setProjects(previous => [project, ...previous.filter(item => item.id !== project.id)]);
+        } catch (error) {
+          failures.push(errorText(error));
+        }
+        openProject(created);
+        showTask(added[0].id);
+        setNotice(`已导入 ${added.length} 张贴图，新建项目「${name}」`
+          + (skipped ? ` · 跳过 ${skipped} 张辅助图，其中 ${kept} 张保留为原贴图` : ""));
+      }
+      setErrors(failures);
+    });
+    return created;
+  }
+
+  function importFiles(files: FileList | null) {
+    // Source and licence are no longer asked for; the API still accepts them for scripted imports.
+    return importEntries(Array.from(files ?? []).map(file => ({
+      label: file.name, source: "", license: "", read: async () => file,
+    })), { prompt, outputMode });
+  }
+
+  function importSamples(items: Sample[]) {
+    void importEntries(items.map(item => ({
+      label: item.name,
+      source: item.source,
+      license: "CC0-1.0",
+      read: async () => {
+        const response = await fetch(item.color);
+        if (!response.ok) throw new Error("示例文件无法读取");
+        return new File([await response.blob()], item.filename, { type: "image/jpeg" });
+      },
+    })), { prompt, outputMode });
+    // The library is reached from the inspector link and has no tab of its own, so it closes once the samples are in.
+    setLibrary(false);
+  }
+
+  const view = page;
+  const open = projects.find(project => project.id === openId);
+  const projectTasks = open ? jobs.filter(task => task.projectId === open.id) : [];
+  const drafts = projectTasks.filter(task => task.status === "draft");
+  // 沿用原贴图 only makes sense for textures that arrived with the rest of their package.
+  const canReuse = drafts.some(task => Boolean(task.sourceMaps?.length));
+  // 沿用原贴图 is only offered while a queued texture has maps; fall back to 整套 PBR once none does.
+  useEffect(() => { if (outputMode === "reuse-maps" && !canReuse) setOutputMode("pbr"); }, [outputMode, canReuse]);
+  const running = projectTasks.filter(active).length;
+  // Ran once, and nothing is left to wait for.
+  const started = Boolean(open?.started);
+  const finished = started && !running && !drafts.length;
+  // A texture that was removed must not leave the canvas empty while its project is open.
+  const selectionLost = Boolean(open) && projectTasks.length > 0 && !projectTasks.some(task => task.id === selectedId);
+  useEffect(() => { if (selectionLost) showTask(projectTasks[0].id); }, [selectionLost, open?.id]);
+  // The instruction on the form belongs to the open project: it is loaded when a project is opened…
+  useEffect(() => {
+    if (!open) return;
+    setPrompt(open.prompt);
+    if (open.outputMode) setOutputMode(open.outputMode);
+  }, [open?.id]);
+  // …and saved as it is typed, so it is still there when the project is reopened. A project that has not chosen
+  // an output mode yet counts as agreeing with the form: merely looking at it must not write to it.
+  useEffect(() => {
+    if (!open || open.started) return;
+    if (open.prompt === prompt && (open.outputMode === null || open.outputMode === outputMode)) return;
+    const timer = setTimeout(() => {
+      if (starting.current) return;
+      batchApi.updateProject(open.id, { prompt, outputMode })
+        .then(project => setProjects(previous => previous.map(item => item.id === project.id ? project : item)))
+        .catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [open?.id, open?.started, open?.prompt, open?.outputMode, prompt, outputMode]);
+  // The canvas shows a texture of the open project; with no project open it shows the library sample.
+  const selected = jobs.find(task => task.id === selectedId && task.projectId === openId);
+  const textureMaps = selected ? selected.maps : sample.maps ?? emptyMaps;
+  const original = selected?.originalUrl ?? sample.color;
+  const edited = selected?.editedUrl;
+  const label = selected?.name ?? sample.name;
+  const channelImages: ImageView[] = maps.map(map => ({ ...map, url: textureMaps[map.id] }));
+  const sources: ImageView[] = selected
+    ? [{ id: "original", label: "原始贴图", url: original }, { id: "edited", label: "改图结果", url: edited }]
+    : [{ id: "original", label: "原始贴图", url: original }];
+  const defaultSurface = textureMaps.basecolor ? "basecolor" : edited ? "edited" : "original";
+  const current = [...sources, ...channelImages].find(image => image.id === surface && image.url)
+    ?? [...sources, ...channelImages].find(image => image.id === defaultSurface)
+    ?? sources[0];
+  const materialColor = textureMaps.basecolor ?? edited ?? original;
+  const showMaps = selected?.outputMode !== "edit-only" && (Boolean(selected) || Boolean(sample.maps));
+
+  function chooseImage(id: Surface) {
+    setSurface(id);
+    if (viewMode === "material") setViewMode("single");
+  }
+
+  async function start() {
+    if (outputMode === "reuse-maps" && !canReuse) {
+      setErrors(["沿用原贴图需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。"]);
+      return;
+    }
+    await action("正在启动", async () => {
+      starting.current = true;
+      try {
+        const result = await batchApi.start(drafts.map(task => task.id), prompt, outputMode);
+        const [tasks, list] = await Promise.all([batchApi.list(), batchApi.projects()]);
+        pollGeneration.current++;
+        setJobs(tasks);
+        setProjects(list);
+        showTask(drafts[0].id);
+        setNotice(`已开始处理 ${result.count} 张贴图`);
+      } finally {
+        starting.current = false;
+      }
+    });
+  }
+
+  // A finished project with failures goes again in one go; only the failed textures return to the queue.
+  async function retryFailed() {
+    const failed = projectTasks.filter(task => task.status === "failed");
+    await action("正在重试", async () => {
+      for (const task of failed) record(await batchApi.retry(task.id));
+      setNotice(`已将 ${failed.length} 张失败的贴图重新加入处理`);
+    });
+  }
+
+  async function renameProject(id: string, name: string) {
+    const project = await batchApi.updateProject(id, { name });
+    setProjects(previous => previous.map(item => item.id === id ? project : item));
+  }
+
+  // Deleting closes the project when it is the open one. The id is read through a ref: by the time the server
+  // has answered, the closure's copy may be a project that was replaced while the request was in flight.
+  async function deleteProject(id: string, closeIfOpen = true) {
+    await batchApi.deleteProject(id);
+    setProjects(previous => previous.filter(item => item.id !== id));
+    setJobs(previous => previous.filter(task => task.projectId !== id));
+    if (closeIfOpen && openIdRef.current === id) { setOpenId(""); setSelectedId(""); setNotice(""); }
+  }
+
+  // A texture leaves an unstarted project; the project itself goes when that was its last one.
+  async function removeTask(id: string) {
+    try {
+      await batchApi.remove(id);
+      pollGeneration.current++;
+      setJobs(previous => previous.filter(task => task.id !== id));
+      const rest = projectTasks.filter(task => task.id !== id);
+      if (rest.length) { if (selectedId === id) showTask(rest[0].id); }
+      else { setOpenId(""); setSelectedId(""); setProjects(await batchApi.projects()); }
+    } catch (error) {
+      setErrors([errorText(error)]);
+    }
+  }
+
+  const progress = open ? `${open.total - running}/${open.total}` : "";
+
+  return (
+    <div className="studio-shell">
+      <header className="studio-header">
+        <div className="studio-path">
+          <button className="wordmark" type="button" onClick={() => setPage("home")} aria-label="PBRMAX 工作台">
+            <span className="brand-mark"><Layers3 size={18} strokeWidth={2.1} /></span><strong>PBRMAX</strong>
+          </button>
+          <span className="path-divider" aria-hidden="true" />
+          <h1>{view === "home" ? "案例" : view === "create" ? "批量贴图" : "项目"}</h1>
+        </div>
+        <div className="studio-header-actions">
+          {view === "create" && open && open.completed > 0 && <a className="batch-button quiet archive-action" href={open.downloadUrl ?? batchApi.download()}>
+            <Package size={16} /> 下载项目 ZIP<span className="button-count">{open.completed}</span>
+          </a>}
+        </div>
+      </header>
+
+      <input hidden ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/webp,.zip,application/zip"
+        onChange={event => { void importFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
+
+      <main className={`studio-grid ${view === "home" || view === "projects" ? "is-wide" : ""}`}>
+        <nav className="studio-rail" aria-label="工作区导航">
+          <button type="button" aria-label="Home" title="Home" aria-pressed={view === "home"}
+            onClick={() => setPage("home")}><House size={18} /></button>
+          <span className="rail-divider" aria-hidden="true" />
+          <button type="button" aria-label="生成" title="生成" aria-pressed={view === "create"}
+            onClick={() => { setPage("create"); setLibrary(false); }}><Box size={18} /></button>
+          <button type="button" aria-label="项目" title="项目" aria-pressed={view === "projects"}
+            onClick={() => setPage("projects")}><Folders size={18} /></button>
+        </nav>
+
+        {view === "create" && <aside className="studio-inspector" aria-label="批量设置">
+          <div className="inspector-top">
+            {open ? <ProjectName project={open} onRename={name => renameProject(open.id, name)} /> : <h2>贴图生成器</h2>}
+            <span>{!open ? "未新建项目" : !open.started ? `${drafts.length} 张待处理`
+              : running ? `处理中 ${progress}` : open.failed ? `${open.completed}/${open.total} 已完成` : "已完成"}</span>
+          </div>
+          <div className="inspector-scroll">
+            <section className="inspector-group">
+              <div className="inspector-heading"><h3>输入贴图</h3>
+                <button type="button" className="text-action" onClick={() => setLibrary(true)}>示例材质 <ArrowUpRight size={12} /></button>
+              </div>
+              <button type="button" className={`drop-zone ${dragging ? "dragging" : ""}`} disabled={Boolean(busy)}
+                onClick={() => fileInput.current?.click()}
+                onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) void importFiles(event.dataTransfer.files); }}>
+                <span className="drop-icon"><Upload size={17} /></span>
+                <strong>选择或拖入贴图 / ZIP</strong>
+                <span>拖入即新建项目 · 图片 ≤ 20 MB · ZIP ≤ 100 MB</span>
+              </button>
+            </section>
+
+            <section className="inspector-group">
+              <div className="inspector-heading">
+                <h3><label htmlFor="batch-prompt">修改指令</label></h3>
+                <button type="button" className="text-action" disabled={started} onClick={() => setPrompt(samplePrompt)}>示例指令</button>
+              </div>
+              <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000} value={prompt} readOnly={started}
+                onChange={event => setPrompt(event.target.value)} placeholder="例如，将陶砖改为冷灰色，保留砖缝位置、边缘磨损和纹理比例。" />
+            </section>
+
+            <section className="inspector-group">
+              <h3 className="field-label" id="output-mode-label">输出方式</h3>
+              <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
+                <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
+                <button type="button" aria-pressed={outputMode === "edit-only"} disabled={started} onClick={() => setOutputMode("edit-only")}>仅改图</button>
+                <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started || !canReuse}
+                  title={canReuse ? undefined : "导入带完整贴图的 ZIP 后可用"}
+                  onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
+              </div>
+              <p className="processing-route">
+                {started ? "项目已经开始处理，指令和输出方式不能再修改。"
+                  : outputMode === "pbr" ? "改图后由 Tatami 生成 5 个贴图通道。"
+                  : outputMode === "edit-only" ? "直接导出改图 PNG，适合批量换色。"
+                  : "沿用素材包里原来的法线、粗糙度等贴图，适合只改颜色，不需要 ComfyUI。画面结构变了的修改会被拒绝。"}
+              </p>
+              {outputMode === "pbr" && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
+            </section>
+            <ChannelToggles textureMaps={textureMaps} hidden={hiddenMaps} visible={viewMode === "material" && !library}
+              onToggle={toggleMap} />
+          </div>
+
+          <div className="inspector-footer">
+            <Connection status={status} error={serverError} />
+            {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
+            {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
+            {busy && <p role="status" className="action-note">{busy}…</p>}
+            {notice && !busy && <p role="status" className="action-note">{notice}</p>}
+            {/* One button for the project's stage: start it, wait for it, run the failures again, or take the results. */}
+            {running > 0 ? <button type="button" className="batch-button primary" disabled>
+              <LoaderCircle size={16} className="spinning" /> 处理中 {progress}
+            </button> : finished ? (open.failed > 0
+              ? <button type="button" className="batch-button primary" disabled={Boolean(busy)} onClick={() => void retryFailed()}>
+                <RotateCcw size={15} /> 重试失败项（{open.failed}）
+              </button>
+              : <a className="batch-button primary" href={open.downloadUrl ?? batchApi.download()}>
+                <ArrowDownToLine size={16} /> 下载项目 ZIP（{open.completed}）
+              </a>)
+              : <button type="button" className="batch-button primary" onClick={() => void start()}
+                disabled={!drafts.length || !prompt.trim() || !status || Boolean(status.imageConfigError) || Boolean(busy)}>
+                {busy === "正在启动" ? <LoaderCircle size={16} className="spinning" /> : <Play size={14} fill="currentColor" />}
+                开始批量处理{drafts.length > 0 ? `（${drafts.length}）` : ""}
+              </button>}
+          </div>
+        </aside>}
+
+        <div className={`studio-workspace ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
+          {view === "home" ? (
+            <section className="viewer cases-view" aria-label="案例">
+              <div className="viewer-heading">
+                <div className="viewer-name"><h2>案例</h2><p>原图，一句修改指令，真实出图。点一个案例，带着它的原图和指令进入生成页。</p></div>
+                <button type="button" className="batch-button quiet" onClick={() => setPage("create")}><Plus size={15} /> 开始生成</button>
+              </div>
+              <div className="case-list">
+                {cases.map(item => <CaseStage key={item.id} item={item} disabled={Boolean(busy)} onPick={() => void applyCase(item)} />)}
+              </div>
+            </section>
+          ) : view === "projects" ? (
+            <section className="viewer projects-view" aria-label="项目列表">
+              <div className="viewer-heading">
+                <div className="viewer-name"><h2>项目</h2><p>每次导入贴图新建一个项目。可以重命名、删除，点开查看结果</p></div>
+              </div>
+              {projects.length === 0 ? (
+                <div className="projects-empty">
+                  <p>还没有项目。导入贴图后会自动新建一个。</p>
+                  <button type="button" className="batch-button" onClick={() => setPage("create")}><Plus size={15} /> 去生成</button>
+                </div>
+              ) : (
+                <div className="project-list">
+                  {projects.map(project => <ProjectCard key={project.id} project={project} onOpen={() => openProject(project.id)}
+                    onRename={name => renameProject(project.id, name)} onDelete={() => deleteProject(project.id)} />)}
+                </div>
+              )}
+            </section>
+          ) : (<>
+            <section className={`viewer ${library ? "" : "is-canvas"}`} aria-label={library ? "示例材质" : "材质预览"}>
+              {library ? (
+                <>
+                  <div className="viewer-heading">
+                    <div className="viewer-name"><h2>示例材质</h2><p>ambientCG · CC0</p></div>
+                    <div className="viewer-actions">
+                      <button type="button" className="batch-button quiet" onClick={() => setLibrary(false)}><ArrowLeft size={14} /> 返回预览</button>
+                      <button type="button" className="batch-button quiet" onClick={() => importSamples(samples)}
+                        disabled={Boolean(busy) || !status}><Plus size={15} /> 导入 CC0 示例</button>
+                    </div>
+                  </div>
+                  <div className="material-library">
+                    {samples.map(item => <button type="button" className="library-card" key={item.id} onClick={() => showSample(item)}>
+                      <img src={item.color} alt="" /><span>{item.name}<ArrowUpRight size={15} /></span>
+                    </button>)}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="compact-tabs view-tabs" aria-label="预览方式">
+                    <button type="button" aria-pressed={viewMode === "material"}
+                      onClick={() => { setViewMode("material"); setSurface("auto"); }}><Box size={15} /> 3D 材质</button>
+                    <button type="button" aria-pressed={viewMode === "single"} onClick={() => setViewMode("single")}><ImageIcon size={15} /> 单张</button>
+                    <button type="button" aria-pressed={viewMode === "tiled"} onClick={() => setViewMode("tiled")}><Grid2X2 size={15} /> 2×2 平铺</button>
+                  </div>
+
+                  {selected?.error && <div role="alert" className="batch-alert viewer-alert">{selected.error}</div>}
+                  <div className={`preview-stage ${viewMode === "material" ? "is-material" : "is-flat"}`}
+                    onPointerDown={viewMode === "material" ? () => setHinted(true) : undefined}>
+                    {viewMode === "material" ? <>
+                      <Suspense fallback={<div className="material-fallback"><LoaderCircle size={20} className="spinning" /></div>}>
+                        <MaterialViewport
+                          key={materialColor} color={materialColor} hideColor={hiddenMaps.includes("basecolor")} normal={hiddenMaps.includes("normal") ? undefined : textureMaps.normal}
+                          height={hiddenMaps.includes("height") ? undefined : textureMaps.height} roughness={hiddenMaps.includes("roughness") ? undefined : textureMaps.roughness} ao={hiddenMaps.includes("ao") ? undefined : textureMaps.ao}
+                          normalY={selected && status?.mode === "live" ? -1 : 1}
+                          shape={shape} repeat={repeat} reset={reset} label={label}
+                        />
+                      </Suspense>
+                    </> : current.url && <Preview key={current.url} url={current.url} label={current.label} tiled={viewMode === "tiled"} />}
+                    {/* One small readout between the floating controls; a texture's name is on its thumbnail. */}
+                    <div className="stage-readout">
+                      {!selected && <a href={sample.source} target="_blank" rel="noreferrer">CC0 示例材质 <ArrowUpRight size={11} /></a>}
+                      <span>{selected ? `${selected.width} × ${selected.height}` : "1024 × 1024"}</span>
+                      {selected && active(selected) && <span className={`task-status ${selected.status}`}><LoaderCircle size={11} className="spinning" />{stages[selected.status]}</span>}
+                      {viewMode === "material" && !hinted && <span className="stage-hint">拖动旋转 · 滚轮缩放</span>}
+                    </div>
+                  </div>
+
+                  <div className="viewer-dock">
+                    {/* With several textures the project's own thumbnails lead the toolbar: which texture, then which view of it. */}
+                    {projectTasks.length > 1 && <div className="dock-textures" aria-label="项目里的贴图">
+                      {projectTasks.map(task => <TextureChip key={task.id} task={task} selected={task.id === selectedId}
+                        removable={!started && projectTasks.length > 1} onSelect={() => showTask(task.id)} onRemove={() => void removeTask(task.id)} />)}
+                    </div>}
+                    <div className="dock-maps">
+                      {(selected || !sample.maps) && <div className="dock-sources">
+                        {sources.map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                      </div>}
+                      {showMaps && <div className="dock-channels" aria-label="PBR 贴图">
+                        {channelImages.map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                      </div>}
+                    </div>
+                    {viewMode === "material" && (
+                      <div className="stage-tools">
+                        <label htmlFor="preview-shape">模型</label>
+                        <select id="preview-shape" value={shape} onChange={event => setShape(event.target.value as PreviewShape)}>
+                          <option value="cylinder">圆柱</option><option value="sphere">球体</option><option value="tile">板材</option>
+                        </select>
+                        <span className="tools-divider" aria-hidden="true" />
+                        <label htmlFor="preview-repeat">重复</label>
+                        <input id="preview-repeat" type="range" min="1" max="4" step="1" value={repeat} onChange={event => setRepeat(Number(event.target.value))} />
+                        <output htmlFor="preview-repeat">{repeat}×</output>
+                        <button type="button" className="icon-action" aria-label="重置视角" title="重置视角" onClick={() => setReset(reset + 1)}><RotateCcw size={15} /></button>
+                      </div>
+                    )}
+                    <div className="dock-actions">
+                      {!selected && <button type="button" className="batch-button" onClick={() => importSamples([sample])}
+                        disabled={Boolean(busy) || !status}><Plus size={15} /> 导入此材质</button>}
+                      {selected?.status === "completed" && <a className="batch-button" href={batchApi.download(selected.id)}><ArrowDownToLine size={16} /> 下载 ZIP</a>}
+                      {selected?.status === "failed" && <button type="button" className="batch-button" disabled={Boolean(busy)}
+                        onClick={() => void action("正在重试", async () => record(await batchApi.retry(selected.id)))}><RotateCcw size={15} /> 重试任务</button>}
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          </>)}
+        </div>
+      </main>
+    </div>
+  );
+}

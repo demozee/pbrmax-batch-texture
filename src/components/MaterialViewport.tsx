@@ -1,0 +1,318 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  CircleGeometry, Color, DirectionalLight, DoubleSide, Group, HemisphereLight, LatheGeometry, Mesh,
+  MeshStandardMaterial, NeutralToneMapping, NoColorSpace, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry,
+  PMREMGenerator, RepeatWrapping, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, SRGBColorSpace, Texture,
+  TextureLoader, Vector2, WebGLRenderTarget, WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+export type PreviewShape = "cylinder" | "sphere" | "tile";
+
+type ViewportProps = {
+  color: string;
+  hideColor: boolean;
+  normal?: string;
+  height?: string;
+  roughness?: string;
+  ao?: string;
+  normalY: number;
+  shape: PreviewShape;
+  repeat: number;
+  reset: number;
+  label: string;
+};
+
+type Engine = {
+  renderer: WebGLRenderer;
+  scene: Scene;
+  controls: OrbitControls;
+  camera: PerspectiveCamera;
+  material: MeshStandardMaterial;
+  object: Group | null;
+  textures: Texture[];
+  grid: ShaderMaterial;
+  environment: WebGLRenderTarget;
+  render: () => void;
+};
+
+const materialSlots = ["map", "normalMap", "bumpMap", "roughnessMap", "aoMap"] as const;
+// Just under the lowest point of every shape, so all three cast their shadow onto the same floor.
+const FLOOR_Y = -1.18;
+
+// A floor grid drawn per fragment: the lines stay one pixel wide at any zoom and thin out with distance.
+const floorGrid = {
+  vertexShader: /* glsl */ `
+    varying vec3 vWorld;
+    void main() {
+      vec4 world = modelMatrix * vec4(position, 1.0);
+      vWorld = world.xyz;
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uCamera;
+    uniform vec2 uFade;
+    varying vec3 vWorld;
+    float gridLine(vec2 cell) {
+      vec2 distanceToLine = abs(fract(cell - 0.5) - 0.5) / fwidth(cell);
+      return 1.0 - min(min(distanceToLine.x, distanceToLine.y), 1.0);
+    }
+    void main() {
+      vec2 cell = vWorld.xz / 0.5;
+      float minor = gridLine(cell);
+      float major = gridLine(cell / 5.0);
+      float fade = 1.0 - smoothstep(uFade.x, uFade.y, distance(vWorld.xz, uCamera.xz));
+      float alpha = max(minor * 0.17, major * 0.32) * fade;
+      if (alpha < 0.002) discard;
+      gl_FragColor = vec4(0.82, 0.84, 0.88, alpha);
+    }`,
+};
+
+function previewMesh(shape: PreviewShape, material: MeshStandardMaterial, aspect: number) {
+  const group = new Group();
+  if (shape === "sphere") {
+    group.add(new Mesh(new SphereGeometry(1.15, 96, 64), material));
+    return group;
+  }
+  if (shape === "tile") {
+    group.add(new Mesh(new RoundedBoxGeometry(2.16, 2.16, 0.24, 6, 0.09), material));
+    group.rotation.y = -0.12;
+    return group;
+  }
+
+  const radius = 0.99;
+  const halfHeight = 1.12;
+  const rim = 0.095;
+  const profile = Array.from({ length: 73 }, (_, index) => {
+    const y = (index / 72 * 2 - 1) * halfHeight;
+    const bevel = Math.max(Math.abs(y) - (halfHeight - rim), 0);
+    return new Vector2(radius - rim + Math.sqrt(Math.max(rim * rim - bevel * bevel, 0)), y);
+  });
+  // Fit whole tiles around the circumference and preserve the source aspect ratio.
+  const wall = new LatheGeometry(profile, 128);
+  const uv = wall.getAttribute("uv");
+  const ratio = Math.PI * radius / halfHeight;
+  const across = Math.max(1, Math.round(ratio / aspect));
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * across, uv.getY(i) * across * aspect / ratio);
+  }
+  group.add(new Mesh(wall, material));
+  for (const side of [-1, 1]) {
+    const cap = new Mesh(new CircleGeometry(radius - rim, 96), material);
+    cap.rotation.x = -side * Math.PI / 2;
+    cap.position.y = side * halfHeight;
+    group.add(cap);
+  }
+  return group;
+}
+
+function clearMesh(engine: Engine) {
+  if (!engine.object) return;
+  engine.object.traverse(object => {
+    if (object instanceof Mesh) object.geometry.dispose();
+  });
+  engine.scene.remove(engine.object);
+}
+
+export default function MaterialViewport({
+  color, hideColor, normal, height, roughness, ao, normalY, shape, repeat, reset, label,
+}: ViewportProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const engine = useRef<Engine | null>(null);
+  const repeatValue = useRef(repeat);
+  const [aspect, setAspect] = useState(1);
+  const [fallback, setFallback] = useState(false);
+
+  useEffect(() => {
+    const host = container.current;
+    if (!host) return;
+    let renderer;
+    try {
+      renderer = new WebGLRenderer({ alpha: true, antialias: true });
+    } catch {
+      setFallback(true);
+      return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = SRGBColorSpace;
+    renderer.toneMapping = NeutralToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = PCFSoftShadowMap;
+    host.appendChild(renderer.domElement);
+
+    const scene = new Scene();
+    // Studio reflections: without them roughness and metal read as flat.
+    const pmrem = new PMREMGenerator(renderer);
+    const environment = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = environment.texture;
+    scene.environmentIntensity = 0.5;
+    pmrem.dispose();
+    const camera = new PerspectiveCamera(31, 1, 0.1, 30);
+    // Far enough back that the model clears the toolbars floating over the top and the foot of the canvas.
+    camera.position.set(3.91, 1.155, 5.11);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0, 0);
+    controls.enablePan = false;
+    controls.minDistance = 3.8;
+    controls.maxDistance = 13;
+    controls.minPolarAngle = 0.1;
+    controls.maxPolarAngle = Math.PI * 0.88;
+    controls.update();
+    controls.saveState();
+
+    const key = new DirectionalLight(0xffffff, 1.95);
+    key.position.set(-2.7, 4.6, 3.8);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = key.shadow.camera.bottom = -4.5;
+    key.shadow.camera.right = key.shadow.camera.top = 4.5;
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 20;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
+    const rim = new DirectionalLight(0xffffff, 1.15);
+    rim.position.set(3.4, 2.3, -3.4);
+    const front = new DirectionalLight(0xffffff, 0.4);
+    front.position.set(2.0, 0.8, 5);
+    scene.add(new HemisphereLight(0xffffff, 0x555555, 0.6), key, rim, front);
+
+    // The floor takes the model's shadow and carries the grid.
+    const catcher = new Mesh(new PlaneGeometry(40, 40), new ShadowMaterial({ opacity: 0.32 }));
+    catcher.rotation.x = -Math.PI / 2;
+    catcher.position.y = FLOOR_Y;
+    catcher.receiveShadow = true;
+    catcher.material.depthWrite = false;
+    const grid = new ShaderMaterial({
+      ...floorGrid, uniforms: { uCamera: { value: camera.position.clone() }, uFade: { value: new Vector2(4.3, 9.7) } },
+      transparent: true, depthWrite: false, side: DoubleSide,
+    });
+    const floor = new Mesh(new PlaneGeometry(80, 80), grid);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = FLOOR_Y + 0.001;
+    floor.renderOrder = 1;
+    scene.add(catcher, floor);
+
+    const material = new MeshStandardMaterial({ color: new Color(0xffffff), roughness: 0.72 });
+    const render = () => {
+      const reach = camera.position.distanceTo(controls.target);
+      grid.uniforms.uCamera.value.copy(camera.position);
+      // The floor is brightest around the model and dies out behind it, whatever the zoom.
+      grid.uniforms.uFade.value.set(reach - 2.2, reach + 3.2);
+      renderer.render(scene, camera);
+    };
+    const state = { renderer, scene, controls, camera, material, object: null, textures: [], grid, environment, render };
+    engine.current = state;
+    controls.addEventListener("change", render);
+    const observer = new ResizeObserver(() => {
+      const { width, height } = host.getBoundingClientRect();
+      if (!width || !height) return;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      // Keep the same material readable in the narrower mobile viewport.
+      camera.fov = camera.aspect < 1 ? Math.min(46, 31 / camera.aspect) : 31;
+      // The floating toolbar covers the foot of the canvas, so the model sits a little above the middle.
+      camera.setViewOffset(width, height, 0, window.matchMedia("(max-width: 760px)").matches ? 0 : Math.round(Math.min(44, height * 0.065)), width, height);
+      render();
+    });
+    observer.observe(host);
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      setFallback(true);
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+
+    return () => {
+      observer.disconnect();
+      controls.dispose();
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      clearMesh(state);
+      for (const object of [catcher, floor]) { object.geometry.dispose(); object.material.dispose(); }
+      environment.dispose();
+      material.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      engine.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const state = engine.current;
+    if (!state) return;
+    clearMesh(state);
+    state.object = previewMesh(shape, state.material, aspect);
+    state.object.traverse(object => { if (object instanceof Mesh) object.castShadow = true; });
+    state.scene.add(state.object);
+    state.render();
+  }, [shape, aspect]);
+
+  useEffect(() => {
+    const state = engine.current;
+    if (!state) return;
+    let alive = true;
+    const loader = new TextureLoader();
+    const urls = [color, normal, normal ? undefined : height, roughness, ao];
+    state.material.visible = hideColor;
+    state.material.needsUpdate = true;
+    state.material.normalScale.set(0.85, normalY * 0.85);
+    state.material.bumpScale = 0.035;
+    state.material.roughness = roughness ? 0.94 : 0.72;
+    state.material.aoMapIntensity = 0.8;
+
+    const textures = materialSlots.flatMap((slot, index) => {
+      const url = urls[index];
+      if (!url) return [];
+      return loader.load(url, texture => {
+        if (!alive) return;
+        if (slot === "map") {
+          const image = texture.image as HTMLImageElement;
+          setAspect(image.naturalWidth / image.naturalHeight);
+          if (hideColor) return;
+        }
+        texture.colorSpace = slot === "map" ? SRGBColorSpace : NoColorSpace;
+        texture.wrapS = RepeatWrapping;
+        texture.wrapT = RepeatWrapping;
+        texture.anisotropy = Math.min(8, state.renderer.capabilities.getMaxAnisotropy());
+        texture.repeat.setScalar(repeatValue.current);
+        state.material[slot] = texture;
+        if (slot === "map") state.material.visible = true;
+        state.material.needsUpdate = true;
+        state.render();
+      }, undefined, () => {
+        if (alive && slot === "map") setFallback(true);
+      });
+    });
+    state.textures = textures;
+    state.render();
+
+    return () => {
+      alive = false;
+      for (const slot of materialSlots) state.material[slot] = null;
+      for (const texture of textures) texture.dispose();
+    };
+  }, [color, hideColor, normal, height, roughness, ao, normalY]);
+
+  useEffect(() => {
+    repeatValue.current = repeat;
+    const state = engine.current;
+    if (!state) return;
+    for (const texture of state.textures) texture.repeat.setScalar(repeat);
+    state.render();
+  }, [repeat]);
+
+  useEffect(() => {
+    engine.current?.controls.reset();
+  }, [reset]);
+
+  return (
+    <div className="material-viewport">
+      <div ref={container} className="material-canvas" aria-label={`${label} · 3D 材质模型`} role="img" />
+      {fallback && <div className="material-fallback">
+        <img src={color} alt={label} />
+        <span>平面预览</span>
+      </div>}
+    </div>
+  );
+}

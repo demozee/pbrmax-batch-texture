@@ -1,0 +1,69 @@
+# PBRMAX 批量贴图
+
+基于前端交接包的本地工作台。原有账户、管理面板和照片重建界面源码保留在项目中，当前入口直接打开批量贴图工作台。原交接说明见 [HANDOFF.md](HANDOFF.md)。
+
+## 运行
+
+需要 Node.js 22+ 和 pnpm 11。
+
+```sh
+pnpm install
+pnpm run dev:demo
+```
+
+打开 [本地工作台](http://127.0.0.1:4174)。启动后进入 Home，里面是修改案例：每个案例是一条从原图材质球、对话框里的实际指令到结果材质球的展示。点一个案例，会带着它的原图和指令进入生成页。也可以在生成页导入贴图，或在「示例材质」里一次导入全部示例。每次导入都会新建一个项目，默认以导入时间命名；输入一条修改指令后开始批量处理，输出方式可选「整套 PBR」或「仅改图」，导入带完整贴图的 ZIP 后还可以选「沿用原贴图」。项目在左栏「项目」里统一管理：可以重命名、删除，点开逐张查看和下载。演示模式在本地模拟两步生成，支持文件导入、状态刷新、预览和 ZIP 导出。演示结果以 `demo` 标记。
+
+## 启用 Nano Banana 和 Tatami
+
+1. 复制 `.env.example` 为 `.env`，填入 `GEMINI_API_KEY`。默认模型为 `gemini-nano-banana-3`。
+2. 安装 ComfyUI 和 Tatami 权重（需要 NVIDIA 显卡的机器）。在项目目录运行 `python scripts/install_comfy_tatami.py`：脚本安装最新版 ComfyUI（默认装到用户目录下的 `comfy-tatami`），下载约 30 GB 权重（先走 huggingface.co，不通再走 hf-mirror.com，可断点续传），再逐个核对文件。ComfyUI 需要 Python 3.12–3.14，脚本找不到时会给出安装方法。已经装好 ComfyUI 的机器加 `--weights-only`。装完按屏幕提示启动 ComfyUI，再用 `python scripts/install_comfy_tatami.py --check` 确认节点和权重齐全。把 `.env` 里的 `COMFY_URL` 指向该实例（本机默认 `http://127.0.0.1:8188`；局域网里的机器填它的 IP，ComfyUI 启动时加 `--listen 0.0.0.0`）。工作台会检测 ComfyUI：没有连接或缺少节点、权重时，在「输出方式」下方提示；也可以用「复制安装指令」生成一段自包含的说明，交给 AI 编程助手去完成安装。项目内已包含从官方模板转换的 API 工作流，保存节点按原格式保留 16 位 Height PNG。工作台启动批次前会检查 ComfyUI 节点和可枚举的模型文件。
+3. 停止演示进程，在项目目录运行 `pnpm run dev`。构建后可用 `pnpm run build` 和 `pnpm start` 启动。默认监听本机的 `127.0.0.1:4174`。
+
+密钥由 Node 服务端读取。演示和真实任务分别写入 `data/demo` 和 `data/live`。服务逐套执行任务，记录已完成的改图和 ComfyUI 任务编号。贴图生成失败后可重试，已保存的改图会继续使用。
+
+## 换一台电脑运行
+
+仓库里只有代码、文档和内置示例。`.env`（网关地址和密钥）和 `data/`（贴图与结果）不进仓库，每台电脑要单独处理：
+
+1. 安装 Node.js 22+ 和 pnpm 11，在项目目录运行 `pnpm install --frozen-lockfile`。
+2. 复制 `.env.example` 为 `.env`，填入公司网关地址和密钥。真实模式要求这台电脑能访问公司网关。
+3. 运行 `pnpm run dev`，打开 [本地工作台](http://127.0.0.1:4174)。只想看界面时用 `pnpm run dev:demo`，不需要 `.env`。
+4. 测「整套 PBR」时按上一节安装 ComfyUI 和权重，需要 Python 3.12–3.14。
+
+## 使用公司图像 API
+
+如果公司网关提供 Gemini 的 `/v1beta/models/{模型}:generateContent`，在本地 `.env` 中填入以下配置。Base URL 使用网关根地址，服务端用 Bearer 认证并发送改图请求。
+
+```dotenv
+PBR_MODE=live
+PBR_IMAGE_PROVIDER=gemini
+GEMINI_BASE_URL=https://your-gateway.example
+GEMINI_API_PROTOCOL=generate-content
+GEMINI_MODEL=gemini-nano-banana-3
+GEMINI_API_KEY=填入本地有效密钥
+COMFY_URL=http://127.0.0.1:8188
+```
+
+如果公司通过 Magpie 管理供应商，在 Magpie 中添加公司的 API 来源并选中支持图片编辑的模型。使用 Magpie 的 `/v1/models?kind=image` 查看完整模型 ID。将 `PBR_IMAGE_PROVIDER` 改为 `magpie`，填写 `MAGPIE_URL` 与 `MAGPIE_MODEL`。远程 Magpie 另需 `MAGPIE_API_KEY`。改图使用 Magpie 的 `/v1/images/edits`。若模型仅接受特定尺寸，可设置 `MAGPIE_IMAGE_SIZE`。 [Magpie 模型目录和接入说明](https://usemagpie.ai/docs/integrate#models) · [Magpie 图片编辑接口](https://usemagpie.ai/docs/images)
+
+## 仅改图
+
+在工作台的「输出方式」选择「仅改图 · 输出 PNG」。真实模式只连接配置好的图像 API，这批任务可以直接在当前电脑发起，并查看 2×2 平铺效果。输出固定为 2048×2048 的方图，非方图输入会被补全成方图而不是拉伸。ZIP 包含改图 PNG 和来源清单。要使用 Nano Banana Pro，将 `GEMINI_MODEL` 设为供应商目录中对应的模型 ID，Google 官方 ID 为 `gemini-3-pro-image`。 [Nano Banana Pro 模型说明](https://aistudio.google.com/docs/models/gemini-3-pro-image)
+
+## 沿用原贴图
+
+只改颜色的修改可以保留素材包里原来的贴图。导入带完整贴图的 ZIP（底色图和法线、粗糙度、高度、AO 等放在同一个文件夹里，文件名开头相同）后，输出方式多出「沿用原贴图」。改图完成后，工作台把结果对回原图的像素尺寸，再配上原包的贴图导出，不需要 ComfyUI。
+
+工作台会比较改图结果和原图的结构。修改改变了画面结构时（例如木纹改大理石、除锈改不锈钢），任务会失败并提示改用「整套 PBR」，改图本身仍然可以查看。做旧这类结构没变、材质感变了的修改会通过检查，粗糙度是否适用需要自己判断。 [对齐与判定的实现](server/align.mjs)
+
+## 输入和输出
+
+- 一次可选择或拖入图片和 ZIP。支持静态 PNG、JPG、WebP，单图上限 20 MB 和 5000 万像素。ZIP 文件上限 100 MB，每包最多导入 60 张贴图，导入图片解压后合计上限 100 MB。
+- ZIP 中的 BaseColor、Albedo、Color 等底色图和普通图片会成为项目里的贴图，按名称识别出的法线、粗糙度、高度等通道不会各成一张贴图，而是原样留在所属底色图的目录里，供「沿用原贴图」使用。包内有部分图片读不出来时，可以继续处理已成功导入的图片。内置示例自带 CC0 许可，ZIP 名称和包内文件路径也会写入下载清单。
+- 预览区是一块无边框的 3D 画布，视图切换悬浮在右上角，贴图通道、模型、重复控件悬浮在底部。示例材质库从「输入贴图」右侧的「示例材质」进入，点一张卡片即可预览，也可以一次导入全部示例。3D 视图带环境反射、投影和地面网格，支持旋转和缩放材质，切换圆柱／球体／板材，以及调整纹理重复次数。可切换单张或 2×2 平铺，并逐个查看已生成的贴图通道。
+- 修改指令应用于这个项目里的全部贴图。真实模式先请求图像 API 返回方形纹理，选择 PBR 输出时再运行 Tatami。平铺预览用于检查接缝，需要修边的输入可在编辑后重新导入。
+- PBR 任务的 ZIP 包含 `edited.png`、`basecolor.png`、`normal.png`、`height.png`、`roughness.png`、`ao.png` 和 `material.json`。仅改图任务输出 `edited.png` 和 `material.json`。沿用原贴图任务输出对回原尺寸的 `edited.png`、`basecolor.png` 和素材包原有的贴图通道（转成 PNG）。三种输出都支持按贴图或按项目下载。
+
+示例素材和案例原图来自 ambientCG，采用 CC0 1.0。 [Tiles 066](https://ambientcg.com/a/Tiles066) · [Fabric 030](https://ambientcg.com/a/Fabric030) · [Wood 051](https://ambientcg.com/a/Wood051) · [Roofing Tiles 012A](https://ambientcg.com/a/RoofingTiles012A) · [Metal 064](https://ambientcg.com/a/Metal064) · [许可](https://docs.ambientcg.com/license/)。案例的结果图是图像模型对这些原图的真实输出。案例页的材质球是同一批贴图用 `scripts/render-case-spheres.mjs` 离线渲染的图片，原图和结果用同样的光照渲染，表面的起伏由贴图的明暗推导，只用于展示。更换案例图后运行 `node scripts/render-case-spheres.mjs public/cases 名称=贴图路径` 重新渲染。
+
+工作流与服务文档。 [Comfy Tatami 官方模板](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_tatami_i2mat.json) · [模型权重及许可](https://huggingface.co/Comfy-Org/Comfy-Tatami) · [Gemini 图像编辑](https://aistudio.google.com/docs/image-generation#gemini-image-editing)
