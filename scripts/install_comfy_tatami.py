@@ -377,6 +377,17 @@ def verify_weights(models_dir, weights, sizes):
     return good
 
 
+def choices_of(node, field):
+    """The file names a loader offers; newer ComfyUI wraps them as ["COMBO", {"options": [...]}]."""
+    spec = node["input"]["required"][field]
+    if not isinstance(spec, list) or not spec:
+        return None
+    if isinstance(spec[0], list):
+        return spec[0]
+    options = spec[1].get("options") if len(spec) > 1 and isinstance(spec[1], dict) else None
+    return options if isinstance(options, list) else None
+
+
 def check(url, classes_needed, weights):
     """Same test as the workbench: every node of the workflow exists, and every loader lists its file."""
     try:
@@ -389,13 +400,14 @@ def check(url, classes_needed, weights):
     for name in weights:
         folder, _, filename = name.partition("/")
         for loader, (field, home) in LOADERS.items():
-            if home != folder:
+            # A missing node is reported above; a loader that is there has to list its file.
+            if home != folder or loader not in classes:
                 continue
             try:
-                choices = classes[loader]["input"]["required"][field][0]
+                choices = choices_of(classes[loader], field)
             except (KeyError, TypeError, IndexError):
-                choices = None  # the node itself is missing, which is reported above
-            if isinstance(choices, list) and filename not in choices:
+                choices = None
+            if choices is None or filename not in choices:
                 lost.append(name)
     say(f"ComfyUI：{url}")
     say(f"  节点：{len(classes_needed) - len(missing)}/{len(classes_needed)} 齐全" + (f"，缺少 {', '.join(missing)}" if missing else ""))

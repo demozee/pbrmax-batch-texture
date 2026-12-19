@@ -9,6 +9,25 @@ const modelFields = {
   UNETLoader: ["unet_name", "diffusion_models"], LoraLoaderModelOnly: ["lora_name", "loras"],
   VAELoader: ["vae_name", "vae"], ConditioningLoader: ["conditioning_name", "embeddings"],
 };
+// The file names a loader offers. Older ComfyUI lists them directly; newer builds wrap them as ["COMBO", { options }].
+function modelChoices(node, field) {
+  const spec = node?.input?.required?.[field];
+  if (!Array.isArray(spec)) return null;
+  return Array.isArray(spec[0]) ? spec[0] : spec[1]?.options;
+}
+// The part of the template that produces the given maps: their save nodes, everything those depend on, nothing else.
+function workflowFor(maps) {
+  const needed = new Set();
+  const visit = id => {
+    if (needed.has(id)) return;
+    needed.add(id);
+    for (const input of Object.values(template[id].inputs)) {
+      if (Array.isArray(input) && template[input[0]]) visit(String(input[0]));
+    }
+  };
+  maps.map(map => saveNodes[map]).forEach(visit);
+  return Object.fromEntries([...needed].map(id => [id, structuredClone(template[id])]));
+}
 
 async function requestJson(url, label, options = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(30_000), ...options });
@@ -152,8 +171,10 @@ export function createProviders(env) {
     const missingNodes = workflowNodes.filter(name => !Object.hasOwn(classes, name));
     const missingModels = workflowModels.filter(({ loader, name }) => {
       const [field] = modelFields[loader];
-      const choices = classes[loader]?.input?.required?.[field]?.[0];
-      return Array.isArray(choices) && !choices.includes(name);
+      // A loader that is missing is already listed under nodes; one that is there has to list its file.
+      if (!classes[loader]) return false;
+      const choices = modelChoices(classes[loader], field);
+      return !Array.isArray(choices) || !choices.includes(name);
     }).map(({ name }) => name);
     const parts = [
       missingNodes.length ? `ComfyUI 缺少节点：${missingNodes.join("、")}` : "",
@@ -206,19 +227,20 @@ export function createProviders(env) {
         .removeAlpha().png().toBuffer();
     },
 
-    async submit(image, id) {
+    // maps names the channels to produce; the rest of the template is left out of the job.
+    async submit(image, id, maps = Object.keys(saveNodes)) {
       const upload = new FormData();
       upload.set("image", new Blob([image], { type: "image/png" }), `${id}.png`);
       const uploaded = await comfy("/upload/image", { method: "POST", body: upload });
       if (!uploaded.name || (uploaded.type && uploaded.type !== "input")) {
         throw new Error("ComfyUI 未返回有效的输入文件");
       }
-      const workflow = structuredClone(template);
+      const workflow = workflowFor(maps);
       workflow["99"].inputs.image = uploaded.subfolder
         ? `${uploaded.subfolder}/${uploaded.name}`
         : uploaded.name;
-      for (const [map, node] of Object.entries(saveNodes)) {
-        workflow[node].inputs.filename_prefix = `pbrmax/${id}/${map}`;
+      for (const map of maps) {
+        workflow[saveNodes[map]].inputs.filename_prefix = `pbrmax/${id}/${map}`;
       }
       const reply = await comfy("/prompt", {
         method: "POST",
@@ -229,7 +251,7 @@ export function createProviders(env) {
       return reply.prompt_id;
     },
 
-    async outputs(promptId) {
+    async outputs(promptId, maps = Object.keys(saveNodes)) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         const history = await comfy(`/history/${encodeURIComponent(promptId)}`);
@@ -245,8 +267,8 @@ export function createProviders(env) {
           throw error;
         }
         const files = {};
-        for (const [map, node] of Object.entries(saveNodes)) {
-          const image = record.outputs?.[node]?.images?.[0];
+        for (const map of maps) {
+          const image = record.outputs?.[saveNodes[map]]?.images?.[0];
           if (!image?.filename) {
             const error = new Error(`Tatami 未返回 ${map} 贴图`);
             error.terminal = true;

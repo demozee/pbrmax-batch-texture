@@ -56,7 +56,7 @@ const samples: Sample[] = [
   },
 ];
 
-const samplePrompt = "将材质改为中性冷灰色，保留原有纹理比例、接缝位置和表面细节，使四边可以连续平铺。";
+const samplePrompt = "将材质改为哑光中性冷灰色，保留原有纹理比例、接缝位置和表面细节，使四边可以连续平铺。";
 // A project holding only these was opened by a click on 示例材质 or a case, not by the user's own files.
 const builtInSources = new Set([...samples, ...cases].map(item => item.source));
 const emptyMaps: Partial<Record<MapId, string>> = {};
@@ -79,7 +79,8 @@ function timeLabel(time: number) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const outputLabel = (mode: OutputMode | null) => mode === "edit-only" ? "仅改图" : mode === "reuse-maps" ? "沿用原贴图" : "整套 PBR";
+const outputLabel = (mode: OutputMode | null) => mode === "edit-only" ? "仅改图" : mode === "reuse-maps" ? "沿用原贴图"
+  : mode === "hybrid" ? "混合 PBR" : "整套 PBR";
 
 // A project is unfinished until it runs once; it then passes through 处理中 to 已完成 or 有失败.
 function projectState(project: Project) {
@@ -232,7 +233,7 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
     }
   }
   const title = comfy.state === "checking" ? "正在检测 ComfyUI…"
-    : comfy.state === "unreachable" ? "未检测到 ComfyUI，整套 PBR 需要先安装"
+    : comfy.state === "unreachable" ? "未检测到 ComfyUI，生成贴图通道需要先安装"
     : "ComfyUI 已连接，但贴图生成环境还不完整";
   return (
     <div className={`comfy-notice ${comfy.state}`} role="status">
@@ -241,8 +242,8 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
         <strong>{title}</strong>
         {comfy.state !== "checking" && <>
           <p>{comfy.state === "unreachable"
-            ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。安装前可以先用「仅改图」。`
-            : `${comfy.message}。补齐后即可使用整套 PBR。`}</p>
+            ? `整套 PBR 和混合 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。安装前可以先用「仅改图」或「沿用原贴图」。`
+            : `${comfy.message}。补齐后即可使用整套 PBR 和混合 PBR。`}</p>
           <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> 复制安装指令</button>
           <details className="setup-details"><summary>查看指令内容</summary>
             <textarea readOnly value={prompt} aria-label="安装指令" onFocus={event => event.currentTarget.select()} />
@@ -561,10 +562,13 @@ export default function BatchApp() {
   const open = projects.find(project => project.id === openId);
   const projectTasks = open ? jobs.filter(task => task.projectId === open.id) : [];
   const drafts = projectTasks.filter(task => task.status === "draft");
-  // 沿用原贴图 only makes sense for textures that arrived with the rest of their package.
+  // 沿用原贴图 and 混合 PBR only make sense for textures that arrived with the rest of their package.
   const canReuse = drafts.some(task => Boolean(task.sourceMaps?.length));
-  // 沿用原贴图 is only offered while a queued texture has maps; fall back to 整套 PBR once none does.
-  useEffect(() => { if (outputMode === "reuse-maps" && !canReuse) setOutputMode("pbr"); }, [outputMode, canReuse]);
+  // They are only offered while a queued texture has maps; fall back to 整套 PBR once none does. A project that has
+  // run keeps the mode it ran with, even though it no longer has a queued texture to tell.
+  useEffect(() => {
+    if (!open?.started && (outputMode === "reuse-maps" || outputMode === "hybrid") && !canReuse) setOutputMode("pbr");
+  }, [open?.started, outputMode, canReuse]);
   const running = projectTasks.filter(active).length;
   // Ran once, and nothing is left to wait for.
   const started = Boolean(open?.started);
@@ -614,8 +618,8 @@ export default function BatchApp() {
   }
 
   async function start() {
-    if (outputMode === "reuse-maps" && !canReuse) {
-      setErrors(["沿用原贴图需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。"]);
+    if ((outputMode === "reuse-maps" || outputMode === "hybrid") && !canReuse) {
+      setErrors([`${outputMode === "hybrid" ? "混合 PBR " : "沿用原贴图"}需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。`]);
       return;
     }
     await action("正在启动", async () => {
@@ -732,7 +736,7 @@ export default function BatchApp() {
                 <button type="button" className="text-action" disabled={started} onClick={() => setPrompt(samplePrompt)}>示例指令</button>
               </div>
               <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000} value={prompt} readOnly={started}
-                onChange={event => setPrompt(event.target.value)} placeholder="例如，将陶砖改为冷灰色，保留砖缝位置、边缘磨损和纹理比例。" />
+                onChange={event => setPrompt(event.target.value)} placeholder="例如，将陶砖改为哑光冷灰色，保留砖缝位置、边缘磨损和纹理比例。" />
             </section>
 
             <section className="inspector-group">
@@ -743,14 +747,18 @@ export default function BatchApp() {
                 <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started || !canReuse}
                   title={canReuse ? undefined : "导入带完整贴图的 ZIP 后可用"}
                   onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
+                <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started || !canReuse}
+                  title={canReuse ? undefined : "导入带完整贴图的 ZIP 后可用"}
+                  onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
               </div>
               <p className="processing-route">
                 {started ? "项目已经开始处理，指令和输出方式不能再修改。"
                   : outputMode === "pbr" ? "改图后由 Tatami 生成 5 个贴图通道。"
                   : outputMode === "edit-only" ? "直接导出改图 PNG，适合批量换色。"
+                  : outputMode === "hybrid" ? "底色和粗糙度由 Tatami 按改图重新生成，法线、高度、环境遮蔽沿用素材包原来的贴图。适合几何没变的修改，例如变湿、换色、清洁；画面结构变了的修改会被拒绝。"
                   : "沿用素材包里原来的法线、粗糙度等贴图，适合只改颜色，不需要 ComfyUI。画面结构变了的修改会被拒绝。"}
               </p>
-              {outputMode === "pbr" && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
+              {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
             </section>
             <ChannelToggles textureMaps={textureMaps} hidden={hiddenMaps} visible={viewMode === "material" && !library}
               onToggle={toggleMap} />

@@ -12,6 +12,8 @@ const maxImageBytes = 20 * 1024 * 1024;
 const maxZipBytes = 100 * 1024 * 1024;
 const maxZipImages = 60;
 const mapIds = ["basecolor", "normal", "height", "roughness", "ao"];
+// 混合 PBR: Tatami regenerates these from the edit; the package's other maps are kept as they are.
+const hybridMaps = ["basecolor", "roughness"];
 // Which map of its package an auxiliary image is, by the word in its name. Packed maps (ORM, ARM…) have no single answer.
 function sourceMapId(token) {
   // "_" counts as a word character in \w, so the bounds around "ao" are spelled out.
@@ -321,7 +323,7 @@ export function createBatchApi(env = process.env) {
         const edited = await (demo ? demoEdit(input, task.prompt) : providers.edit(input, task.prompt));
         writeFileSync(editedPath, edited);
       }
-      if (task.outputMode === "reuse-maps") {
+      if (task.outputMode === "reuse-maps" || task.outputMode === "hybrid") {
         // The edit goes back onto the source's pixel grid; refused when the edit stopped following the source.
         if (!task.aligned) {
           const { png, measure } = await alignToSource(taskPath(task, `original.${task.format}`), editedPath);
@@ -332,6 +334,8 @@ export function createBatchApi(env = process.env) {
           writeFileSync(taskPath(task, `${map}.png`),
             await sharp(taskPath(task, file)).resize(task.width, task.height, { fit: "fill" }).png().toBuffer());
         }
+      }
+      if (task.outputMode === "reuse-maps") {
         writeFileSync(taskPath(task, "basecolor.png"), readFileSync(editedPath));
         return update(task, { status: "completed", hasEdited: true, error: null });
       }
@@ -339,15 +343,23 @@ export function createBatchApi(env = process.env) {
         return update(task, { status: "completed", hasEdited: true, error: null });
       }
       update(task, { status: "generating", hasEdited: true });
-      const edited = readFileSync(editedPath);
-      let maps;
+      const maps = task.outputMode === "hybrid" ? hybridMaps : mapIds;
+      // Tatami works at the size of its input. A source above 2K, which only 混合 PBR can hand over, is fed at 2K
+      // and the maps are scaled back up to it.
+      const rescale = Math.max(task.width, task.height) > 2048;
+      let input = readFileSync(editedPath);
+      if (rescale) input = await sharp(input).resize({ width: 2048, height: 2048, fit: "inside" }).png().toBuffer();
+      let generated;
       if (demo) {
-        maps = await demoMaps(edited);
+        generated = await demoMaps(input);
       } else {
-        if (!task.promptId) update(task, { promptId: await providers.submit(edited, task.id) });
-        maps = await providers.outputs(task.promptId);
+        if (!task.promptId) update(task, { promptId: await providers.submit(input, task.id, maps) });
+        generated = await providers.outputs(task.promptId, maps);
       }
-      for (const map of mapIds) writeFileSync(taskPath(task, `${map}.png`), maps[map]);
+      for (const map of maps) {
+        writeFileSync(taskPath(task, `${map}.png`),
+          rescale ? await sharp(generated[map]).resize(task.width, task.height, { fit: "fill" }).png().toBuffer() : generated[map]);
+      }
       update(task, { status: "completed", error: null });
     } catch (error) {
       update(task, {
@@ -405,10 +417,11 @@ export function createBatchApi(env = process.env) {
     const zip = new JSZip();
     for (const task of jobs) {
       const folder = zip.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`);
-      // 沿用原贴图 ships what the package came with, including maps outside the five the workbench previews.
+      // 沿用原贴图 and 混合 PBR ship what the package came with, including maps outside the five the workbench previews.
+      const fromPackage = task.outputMode === "reuse-maps" || task.outputMode === "hybrid";
       const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
         .filter(map => existsSync(taskPath(task, `${map}.png`)));
-      const outputMaps = task.outputMode === "edit-only" ? [] : task.outputMode === "reuse-maps" ? keptMaps : mapIds;
+      const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
       folder.file("edited.png", createReadStream(taskPath(task, "edited.png")));
       for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(taskPath(task, `${map}.png`)));
       folder.file("material.json", JSON.stringify({
@@ -423,8 +436,14 @@ export function createBatchApi(env = process.env) {
         outputMode: task.outputMode ?? "pbr",
         imageEditor: task.mode === "demo" ? "local-demo" : task.model,
         ...(task.editor ? { imageProvider: task.editor } : {}),
-        mapGenerator: !outputMaps.length ? null : task.mode === "demo" && task.outputMode !== "reuse-maps" ? "local-demo"
-          : task.outputMode === "reuse-maps" ? "source-package" : "Comfy Tatami",
+        mapGenerator: !outputMaps.length ? null
+          : task.outputMode === "reuse-maps" ? "source-package"
+          : task.outputMode === "hybrid" ? `${task.mode === "demo" ? "local-demo" : "Comfy Tatami"} + source-package`
+          : task.mode === "demo" ? "local-demo" : "Comfy Tatami",
+        // 混合 PBR is the one mode whose maps come from two places, so it says which came from where.
+        ...(task.outputMode === "hybrid" ? {
+          generatedMaps: hybridMaps, reusedMaps: outputMaps.filter(map => !hybridMaps.includes(map)),
+        } : {}),
         ...(task.alignment ? { editAlignment: {
           verticalStretch: Number(task.alignment.stretch.toFixed(5)),
           structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
@@ -499,7 +518,7 @@ export function createBatchApi(env = process.env) {
               next.prompt = payload.prompt;
             }
             if (payload.outputMode !== undefined) {
-              if (!["edit-only", "pbr", "reuse-maps"].includes(payload.outputMode)) throw new HttpError(400, "请选择有效的输出方式");
+              if (!["edit-only", "pbr", "reuse-maps", "hybrid"].includes(payload.outputMode)) throw new HttpError(400, "请选择有效的输出方式");
               next.outputMode = payload.outputMode;
             }
           }
@@ -565,7 +584,7 @@ export function createBatchApi(env = process.env) {
         const outputMode = payload?.outputMode ?? "pbr";
         if (!prompt || prompt.length > 2000) throw new HttpError(400, "请输入 1–2000 字的修改指令");
         if (!Array.isArray(payload.ids) || !payload.ids.length) throw new HttpError(400, "请先导入贴图");
-        if (!["edit-only", "pbr", "reuse-maps"].includes(outputMode)) throw new HttpError(400, "请选择有效的输出方式");
+        if (!["edit-only", "pbr", "reuse-maps", "hybrid"].includes(outputMode)) throw new HttpError(400, "请选择有效的输出方式");
         const ids = new Set(payload.ids);
         const picked = tasks.filter(task => ids.has(task.id) && task.status === "draft");
         if (!picked.length) throw new HttpError(409, "没有待启动的任务");
@@ -578,11 +597,12 @@ export function createBatchApi(env = process.env) {
           throw new HttpError(409, "这个项目已经处理过");
         }
         const chosen = tasks.filter(task => task.projectId === projectId && task.status === "draft");
-        // 沿用原贴图 needs no ComfyUI.
-        if (!demo && outputMode !== "reuse-maps") await providers.check({ includeMaps: outputMode === "pbr" })
+        // Both modes that keep the package's maps need no ComfyUI for them; 混合 PBR still runs Tatami for two channels.
+        const needsPackage = outputMode === "reuse-maps" || outputMode === "hybrid";
+        if (!demo && outputMode !== "reuse-maps") await providers.check({ includeMaps: outputMode !== "edit-only" })
           .catch(error => { throw new HttpError(503, error.message); });
-        if (outputMode === "reuse-maps" && chosen.some(task => !Object.keys(task.sourceMaps ?? {}).length)) {
-          throw new HttpError(400, "沿用原贴图需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。");
+        if (needsPackage && chosen.some(task => !Object.keys(task.sourceMaps ?? {}).length)) {
+          throw new HttpError(400, `${outputMode === "hybrid" ? "混合 PBR " : "沿用原贴图"}需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。`);
         }
         Object.assign(project, { prompt, outputMode, startedAt: Date.now() });
         for (const task of chosen) Object.assign(task, { status: "queued", prompt, outputMode, error: null });
