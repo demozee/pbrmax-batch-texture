@@ -8,6 +8,8 @@
 
 在本文件所在目录运行，使用 Node.js 22+ 和 pnpm 11。macOS 下如 ChatGPT 内置 Node 加载 sharp 失败，换标准 Node 发行版。不要同时运行两个占用 4174 的进程。
 
+代码在公开仓库 https://github.com/demozee/pbrmax-batch-texture （2026-12-19 首次推送）。仓库不含 `.env` 和 `data/`，换一台电脑时的步骤见 README 的「换一台电脑运行」。
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm run dev:demo
