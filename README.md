@@ -30,6 +30,18 @@ pnpm run dev:demo
 3. 运行 `pnpm run dev`，打开 [本地工作台](http://127.0.0.1:4174)。只想看界面时用 `pnpm run dev:demo`，不需要 `.env`。
 4. 测「整套 PBR」时按上一节安装 ComfyUI 和权重，需要 Python 3.12–3.14。
 
+### 只在另一台电脑上跑 ComfyUI（局域网模式）
+
+工作台和 `.env` 留在原来的电脑，ComfyUI 装在带显卡的电脑上，两台在同一个局域网：
+
+1. 显卡电脑上只需要 Python 3.12–3.14 和本项目。`git clone` 后运行 `python scripts/install_comfy_tatami.py`，不需要 `.env`、Node.js 或 pnpm。
+2. 启动 ComfyUI 时在脚本最后打印的那条命令后面加上 `--listen 0.0.0.0 --port 8188`。Windows 第一次会弹出防火墙询问，勾选专用网络并点允许；没有弹窗时在管理员 PowerShell 里运行 `New-NetFirewallRule -DisplayName "ComfyUI 8188" -Direction Inbound -Protocol TCP -LocalPort 8188 -Action Allow`。
+3. 查显卡电脑的局域网地址：Windows 运行 `ipconfig`，看「IPv4 地址」；macOS 运行 `ipconfig getifaddr en0`；Linux 运行 `hostname -I`。
+4. 在工作台所在电脑的 `.env` 里设置 `COMFY_URL=http://<那个地址>:8188`，然后重启工作台。这个地址只在启动时读取。
+5. 验证：在显卡电脑上运行 `python scripts/install_comfy_tatami.py --check`；再打开工作台，「输出方式」下面不再出现 ComfyUI 的提示，就说明连上了。
+
+ComfyUI 没有登录验证，`--listen 0.0.0.0` 会让同一个局域网里的任何设备都能调用它，只在可信的网络里这样做。一张贴图处理超过 30 分钟会被工作台判为超时，需要时在 `.env` 里用 `COMFY_TIMEOUT_MS`（毫秒）调大。
+
 ## 使用公司图像 API
 
 如果公司网关提供 Gemini 的 `/v1beta/models/{模型}:generateContent`，在本地 `.env` 中填入以下配置。Base URL 使用网关根地址，服务端用 Bearer 认证并发送改图请求。
