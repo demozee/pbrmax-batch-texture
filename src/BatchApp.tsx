@@ -172,6 +172,7 @@ function setupPrompt(comfy: ComfySetup) {
     "Hugging Face 仓库 Comfy-Org/Comfy-Tatami（Apache-2.0 许可）。仓库的目录结构与 ComfyUI 的 models 目录一致，整仓下载到 models 目录即可：",
     '  hf download Comfy-Org/Comfy-Tatami --local-dir <ComfyUI 目录>/models --exclude "examples/*"',
     "网络不通时可先设置环境变量 HF_ENDPOINT=https://hf-mirror.com。",
+    "同一个仓库在魔搭上也有一份（https://modelscope.cn/models/Comfy-Org/Comfy-Tatami），目录结构相同，国内网络可以从这里下载。",
     "",
     "三、需要的文件（相对 ComfyUI 的 models 目录）",
     ...files.map(model => `  ${model.folder}/${model.name}`),
