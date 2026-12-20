@@ -87,6 +87,28 @@ function projectState(project: Project) {
   return !project.started ? "未开始" : project.active ? "处理中" : project.failed ? "有失败" : "已完成";
 }
 
+// A note in the inspector's footer. One about a result also stands on the canvas, where the results are.
+type Note = { text: string; tone?: "done" | "warn" };
+
+// How a project that has stopped running ended. It is said when the project is opened, so a result that arrived in
+// the background is not missed, and when the project finishes while it is open.
+function resultNote(project?: Project): Note | "" {
+  if (!project?.started || project.active) return "";
+  if (!project.completed) return project.failed ? { text: `生成失败：${project.failed} 张贴图没有出结果，可以重试`, tone: "warn" } : "";
+  return {
+    text: project.failed
+      ? `处理结束：${project.completed} 张完成，${project.failed} 张失败，可以重试`
+      : `生成完成：${project.completed} 张贴图的结果已就绪`,
+    tone: project.failed ? "warn" : "done",
+  };
+}
+
+// On a project card: the state with its mark, so a finished one is told from the others at a glance.
+function projectBadge(project: Project) {
+  if (!project.started) return "";
+  return project.active ? "active" : project.failed ? "failed" : "done";
+}
+
 function Preview({ url, label, tiled }: { url: string; label: string; tiled: boolean }) {
   const [ratio, setRatio] = useState(1);
   const [unavailable, setUnavailable] = useState(false);
@@ -310,6 +332,10 @@ function ProjectCard({ project, onOpen, onRename, onDelete }: {
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {project.covers.map(url => <img key={url} src={url} alt="" loading="lazy" />)}
       </button>
+      {projectBadge(project) && <span className={`project-badge ${projectBadge(project)}`}>
+        {project.active ? <LoaderCircle size={12} className="spinning" /> : project.failed ? <CircleAlert size={12} /> : <Check size={12} strokeWidth={2.6} />}
+        {projectState(project)}
+      </span>}
       <div className="project-info">
         {mode === "rename" ? <NameField value={project.name} onSave={onRename} onDone={() => setMode("view")} />
           : mode === "confirm" ? <div className="project-confirm">
@@ -383,7 +409,8 @@ export default function BatchApp() {
   const [outputMode, setOutputMode] = useState<OutputMode>("pbr");
   const [busy, setBusy] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [note, setNote] = useState<Note | "">("");
+  const setNotice = (text: string) => setNote(text ? { text } : "");
   const [errors, setErrors] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
@@ -457,7 +484,7 @@ export default function BatchApp() {
     setOpenId(id);
     setPage("create");
     setViewMode("material");
-    setNotice("");
+    setNote(resultNote(projects.find(item => item.id === id)));
     showTask(jobs.find(task => task.projectId === id)?.id ?? "");
   }
 
@@ -573,6 +600,13 @@ export default function BatchApp() {
   // Ran once, and nothing is left to wait for.
   const started = Boolean(open?.started);
   const finished = started && !running && !drafts.length;
+  // While the open project is watched, the note that said it had started gives way to how it ended.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const working = running > 0 || Boolean(open?.active);
+    if (open && wasRunning.current && !working) setNote(resultNote(open));
+    wasRunning.current = working;
+  }, [open?.id, running, open?.active]);
   // A texture that was removed must not leave the canvas empty while its project is open.
   const selectionLost = Boolean(open) && projectTasks.length > 0 && !projectTasks.some(task => task.id === selectedId);
   useEffect(() => { if (selectionLost) showTask(projectTasks[0].id); }, [selectionLost, open?.id]);
@@ -609,12 +643,17 @@ export default function BatchApp() {
   const current = [...sources, ...channelImages].find(image => image.id === surface && image.url)
     ?? [...sources, ...channelImages].find(image => image.id === defaultSurface)
     ?? sources[0];
-  const materialColor = textureMaps.basecolor ?? edited ?? original;
+  // What the model wears in the 3D view follows the thumbnail that was picked. 原始贴图 has no maps of its own;
+  // 改图结果 and 底色 come with the maps generated from them.
+  const wornMaps = surface === "original" ? emptyMaps : textureMaps;
+  const materialColor = surface === "original" ? original : surface === "edited" ? edited ?? original : wornMaps.basecolor ?? edited ?? original;
   const showMaps = selected?.outputMode !== "edit-only" && (Boolean(selected) || Boolean(sample.maps));
 
+  // 原始贴图, 改图结果 and 底色 are colour textures: in the 3D view they only change what the model wears, so the
+  // model stays where it is. The other maps are data and are looked at flat.
   function chooseImage(id: Surface) {
     setSurface(id);
-    if (viewMode === "material") setViewMode("single");
+    if (viewMode === "material" && id !== "original" && id !== "edited" && id !== "basecolor") setViewMode("single");
   }
 
   async function start() {
@@ -760,7 +799,7 @@ export default function BatchApp() {
               </p>
               {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
             </section>
-            <ChannelToggles textureMaps={textureMaps} hidden={hiddenMaps} visible={viewMode === "material" && !library}
+            <ChannelToggles textureMaps={wornMaps} hidden={hiddenMaps} visible={viewMode === "material" && !library}
               onToggle={toggleMap} />
           </div>
 
@@ -769,7 +808,7 @@ export default function BatchApp() {
             {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
             {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
             {busy && <p role="status" className="action-note">{busy}…</p>}
-            {notice && !busy && <p role="status" className="action-note">{notice}</p>}
+            {note && !busy && !note.tone && <p role="status" className="action-note">{note.text}</p>}
             {/* One button for the project's stage: start it, wait for it, run the failures again, or take the results. */}
             {running > 0 ? <button type="button" className="batch-button primary" disabled>
               <LoaderCircle size={16} className="spinning" /> 处理中 {progress}
@@ -844,13 +883,16 @@ export default function BatchApp() {
                   </div>
 
                   {selected?.error && <div role="alert" className="batch-alert viewer-alert">{selected.error}</div>}
+                  {note && note.tone && !busy && <div role="status" className={`viewer-note ${note.tone}`}>
+                    {note.tone === "done" ? <Check size={14} strokeWidth={2.4} /> : <CircleAlert size={14} />}{note.text}
+                  </div>}
                   <div className={`preview-stage ${viewMode === "material" ? "is-material" : "is-flat"}`}
                     onPointerDown={viewMode === "material" ? () => setHinted(true) : undefined}>
                     {viewMode === "material" ? <>
                       <Suspense fallback={<div className="material-fallback"><LoaderCircle size={20} className="spinning" /></div>}>
                         <MaterialViewport
-                          key={materialColor} color={materialColor} hideColor={hiddenMaps.includes("basecolor")} normal={hiddenMaps.includes("normal") ? undefined : textureMaps.normal}
-                          height={hiddenMaps.includes("height") ? undefined : textureMaps.height} roughness={hiddenMaps.includes("roughness") ? undefined : textureMaps.roughness} ao={hiddenMaps.includes("ao") ? undefined : textureMaps.ao}
+                          key={label} color={materialColor} hideColor={hiddenMaps.includes("basecolor")} normal={hiddenMaps.includes("normal") ? undefined : wornMaps.normal}
+                          height={hiddenMaps.includes("height") ? undefined : wornMaps.height} roughness={hiddenMaps.includes("roughness") ? undefined : wornMaps.roughness} ao={hiddenMaps.includes("ao") ? undefined : wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
                           shape={shape} repeat={repeat} reset={reset} label={label}
                         />

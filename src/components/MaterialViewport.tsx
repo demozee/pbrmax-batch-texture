@@ -123,7 +123,10 @@ export default function MaterialViewport({
   const engine = useRef<Engine | null>(null);
   const repeatValue = useRef(repeat);
   const [aspect, setAspect] = useState(1);
+  const [noWebgl, setNoWebgl] = useState(false);
   const [fallback, setFallback] = useState(false);
+  // A colour that failed to load is not held against the next one.
+  useEffect(() => setFallback(false), [color]);
 
   useEffect(() => {
     const host = container.current;
@@ -132,7 +135,7 @@ export default function MaterialViewport({
     try {
       renderer = new WebGLRenderer({ alpha: true, antialias: true });
     } catch {
-      setFallback(true);
+      setNoWebgl(true);
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -220,7 +223,7 @@ export default function MaterialViewport({
     observer.observe(host);
     const onContextLost = (event: Event) => {
       event.preventDefault();
-      setFallback(true);
+      setNoWebgl(true);
     };
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
 
@@ -229,6 +232,7 @@ export default function MaterialViewport({
       controls.dispose();
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       clearMesh(state);
+      for (const slot of materialSlots) state.material[slot]?.dispose();
       for (const object of [catcher, floor]) { object.geometry.dispose(); object.material.dispose(); }
       environment.dispose();
       material.dispose();
@@ -254,6 +258,14 @@ export default function MaterialViewport({
     let alive = true;
     const loader = new TextureLoader();
     const urls = [color, normal, normal ? undefined : height, roughness, ao];
+    // The textures on the material stay until the ones replacing them have loaded, so going from one view of a
+    // texture to another never shows the model untextured. These are the ones on their way out.
+    const retired = new Set(state.textures);
+    const put = (slot: (typeof materialSlots)[number], texture: Texture | null) => {
+      const previous = state.material[slot];
+      state.material[slot] = texture;
+      if (previous && retired.delete(previous)) previous.dispose();
+    };
     state.material.visible = hideColor;
     state.material.needsUpdate = true;
     state.material.normalScale.set(0.85, normalY * 0.85);
@@ -261,14 +273,16 @@ export default function MaterialViewport({
     state.material.roughness = roughness ? 0.94 : 0.72;
     state.material.aoMapIntensity = 0.8;
 
-    const textures = materialSlots.flatMap((slot, index) => {
+    materialSlots.forEach((slot, index) => {
       const url = urls[index];
-      if (!url) return [];
-      return loader.load(url, texture => {
+      if (!url) return;
+      loader.load(url, texture => {
         if (!alive) return;
         if (slot === "map") {
           const image = texture.image as HTMLImageElement;
           setAspect(image.naturalWidth / image.naturalHeight);
+          // 原始贴图 brings no maps: the ones left from the view before go with the colour they belonged to.
+          materialSlots.forEach((other, at) => { if (!urls[at]) put(other, null); });
           if (hideColor) return;
         }
         texture.colorSpace = slot === "map" ? SRGBColorSpace : NoColorSpace;
@@ -276,7 +290,7 @@ export default function MaterialViewport({
         texture.wrapT = RepeatWrapping;
         texture.anisotropy = Math.min(8, state.renderer.capabilities.getMaxAnisotropy());
         texture.repeat.setScalar(repeatValue.current);
-        state.material[slot] = texture;
+        put(slot, texture);
         if (slot === "map") state.material.visible = true;
         state.material.needsUpdate = true;
         state.render();
@@ -284,13 +298,12 @@ export default function MaterialViewport({
         if (alive && slot === "map") setFallback(true);
       });
     });
-    state.textures = textures;
     state.render();
 
     return () => {
+      // What is on the material stays there for the next load to replace.
       alive = false;
-      for (const slot of materialSlots) state.material[slot] = null;
-      for (const texture of textures) texture.dispose();
+      state.textures = materialSlots.flatMap(slot => state.material[slot] ? [state.material[slot]] : []);
     };
   }, [color, hideColor, normal, height, roughness, ao, normalY]);
 
@@ -309,7 +322,7 @@ export default function MaterialViewport({
   return (
     <div className="material-viewport">
       <div ref={container} className="material-canvas" aria-label={`${label} · 3D 材质模型`} role="img" />
-      {fallback && <div className="material-fallback">
+      {(noWebgl || fallback) && <div className="material-fallback">
         <img src={color} alt={label} />
         <span>平面预览</span>
       </div>}

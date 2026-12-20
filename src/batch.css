@@ -137,6 +137,13 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   background:rgba(43,25,25,.94); border-color:#6a3a3a;
   -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 12px 30px rgba(0,0,0,.5);
 }
+/* How the open project ended, when it has: it sits at the top left, clear of the view tabs at the top right. */
+.viewer.is-canvas .viewer-note {
+  position:absolute; top:12px; left:12px; z-index:5; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 270px);
+  padding:7px 12px; border:1px solid #3f5a45; border-radius:11px; background:rgba(24,36,27,.9); color:#c9e8d1; font-size:12px;
+  -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 10px 26px rgba(0,0,0,.45);
+}
+.viewer-note.warn { border-color:#6a3a3a; background:rgba(43,25,25,.94); color:#ffc5c5; }
 .viewer-heading { position:absolute; inset:0 0 auto; z-index:2; display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center; padding:14px 16px; pointer-events:none; }
 /* The sample library has no tab bar above it any more, so it keeps its own distance from the top. */
 .viewer:has(.material-library) { margin-top:16px; }
@@ -243,6 +250,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .project-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; overflow:auto; padding:6px 16px 18px; }
 .project-card { position:relative; display:grid; min-width:0; text-align:left; overflow:hidden; border:1px solid #393939; border-radius:12px; background:#252525; }
 .project-card:hover { border-color:#8d8d8d; }
+/* The state as a mark on the cover; the rename and delete buttons appear on hover at the other corner. */
+.project-badge { position:absolute; top:8px; left:8px; display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; background:rgba(14,14,14,.84); color:#e3e3e3; font-size:11px; pointer-events:none; }
+.project-badge.done { background:rgba(22,45,30,.92); color:#bfe9c9; }
+.project-badge.failed { color:#ffc5c5; }
 .project-cover { display:grid; width:100%; aspect-ratio:16/9; overflow:hidden; background:#1c1c1c; }
 .project-cover img { display:block; width:100%; height:100%; min-width:0; min-height:0; object-fit:cover; }
 .project-info { display:grid; min-width:0; }
@@ -363,6 +374,9 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   /* Phone: the canvas keeps its edges, but the toolbar sits in the flow so it covers nothing. */
   .viewer.is-canvas .preview-stage.is-flat { padding-bottom:28px; }
   .viewer.is-canvas .viewer-dock { position:static; width:auto; margin:10px 8px 12px; background:#202020; border-color:#313131; box-shadow:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
+  /* The tabs span more of the top here and the toolbar sits under the canvas, so the note goes just below the tabs. */
+  .viewer.is-canvas .viewer-note { top:58px; max-width:calc(100% - 24px); }
+  .viewer.is-canvas:has(.viewer-note) .viewer-alert { top:100px; }
   .studio-inspector { grid-row:3; }
   .viewer { flex:auto; }
   .preview-stage { height:min(85vw,420px); flex:auto; }
