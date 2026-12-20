@@ -286,18 +286,97 @@ function setupPrompt(comfy: ComfySetup) {
   ].join("\n");
 }
 
-// One case as a pair of large material spheres — the texture as it came in and what the typed instruction made of
-// it — with the instruction underneath. Nothing frames or connects them. The whole case is a button that opens a
-// project started from its source texture.
+// One case as a conversation of two material spheres: the texture as it came in, the typed instruction as a speech
+// bubble turned towards it, and what the instruction made. The whole case is a button that opens a project started
+// from its source texture.
 function CaseStage({ item, disabled, onPick }: { item: Case; disabled: boolean; onPick: () => void }) {
   return (
     <button type="button" className="case-pick" onClick={onPick} disabled={disabled} aria-label={`用这个案例生成：${item.prompt}`}>
       <span className="case-ball"><img src={item.before} alt={`${item.title} 原图`} width={800} height={800} draggable={false} /></span>
-      <span className="case-turn" aria-hidden="true"><ArrowRight size={16} /></span>
+      <span className="case-bubble"><Sparkles size={15} aria-hidden="true" /><span>{item.prompt}</span></span>
       <span className="case-ball"><img src={item.after} alt={`${item.title} 结果`} width={800} height={800} loading="lazy" draggable={false} /></span>
-      <span className="case-prompt"><Sparkles size={15} aria-hidden="true" /><span>{item.prompt}</span></span>
     </button>
   );
+}
+
+// The floor of the 3D view, laid under the case on Home: the same grid, line for line. The view draws it in a
+// shader (MaterialViewport's floorGrid): lines one pixel wide at any size, a brighter line every fifth, thinning
+// out with the distance from the viewer. The same arithmetic is done here per pixel on a 2D canvas, for a camera
+// that stands where the view's camera does — 2.335 above the floor, tilted 10.17° down, 31° field of view — but
+// looks straight at the case, so the floor is symmetric, and lets the grid run out further, so that it reaches
+// from the bottom of the page up to its middle. The canvas is the lower 72% of the page; above that the grid has
+// already died out.
+const FLOOR = {
+  cell: 0.5,                                   // world units between lines, as in the view
+  height: 2.335,                               // the camera's height above the floor
+  pitch: 10.17 * Math.PI / 180,                // how far the camera is tilted down
+  tan: Math.tan(15.5 * Math.PI / 180),         // half the vertical field of view (31°)
+  fade: [5.5, 11.5] as const,                  // the grid is whole this close to the viewer and gone this far out
+  ink: [209, 214, 224] as const,
+};
+const FLOOR_SHARE = 0.72;                      // how much of the page's height the canvas takes up
+
+function CaseFloor() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const element = canvas.current;
+    const context = element?.getContext("2d");
+    if (!element || !context) return;
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      // Lines are one pixel wide in the picture, so the picture is drawn at the screen's own resolution.
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.round(element.clientWidth * ratio), height = Math.round(element.clientHeight * ratio);
+      if (!width || !height) return;
+      element.width = width; element.height = height;
+      const page = Math.round(height / FLOOR_SHARE);
+      const image = context.createImageData(width, height);
+      const data = image.data;
+      const { cell, height: above, pitch, tan, fade, ink } = FLOOR;
+      const sin = Math.sin(pitch), cos = Math.cos(pitch);
+      const wide = tan * width / page, stepX = 2 * wide / width;
+      const across = new Float32Array(width);
+      for (let column = 0; column < width; column++) across[column] = -wide + (column + 0.5) * stepX;
+      // Where a row of the picture looks: from its height in the camera's picture follows where its ray meets
+      // the floor — how far away that is and how far in front of the viewer.
+      const look = (row: number) => {
+        const y = (1 - (row + 0.5) / page * 2) * tan;
+        const down = sin - y * cos;
+        if (down <= 1e-6) return null;                 // at or above the horizon
+        const reach = above / down;
+        return { reach, ahead: reach * (cos + y * sin) };
+      };
+      // 1 on a line, 0 a pixel away from it: the distance to the nearest line, in cells, over a cell's size in pixels.
+      const onLine = (value: number, size: number) => Math.max(0, 1 - Math.abs(value - Math.round(value)) / size);
+      for (let row = 0; row < height; row++) {
+        const here = look(row + page - height), next = look(row + page - height + 1);
+        // Rows above the horizon are empty, and so is everything farther than the fade reaches.
+        if (!here || !next || here.ahead > fade[1]) continue;
+        // The shader's fwidth: how much the grid coordinates move over one pixel, along the row and down from it.
+        const reach = here.reach / cell, stepReach = Math.abs(next.reach - here.reach) / cell;
+        const sizeX = reach * stepX, sizeZ = Math.max(Math.abs(next.ahead - here.ahead) / cell, 1e-9);
+        const depth = here.ahead / cell, ahead = here.ahead / here.reach;
+        for (let column = 0; column < width; column++) {
+          const x = across[column], size = sizeX + stepReach * Math.abs(x), side = reach * x;
+          const minor = Math.max(onLine(side, size), onLine(depth, sizeZ));
+          const major = Math.max(onLine(side / 5, size / 5), onLine(depth / 5, sizeZ / 5));
+          const t = Math.min(Math.max((here.reach * Math.hypot(x, ahead) - fade[0]) / (fade[1] - fade[0]), 0), 1);
+          const alpha = Math.max(minor * 0.17, major * 0.32) * (1 - t * t * (3 - 2 * t));
+          const at = (row * width + column) * 4;
+          data[at] = ink[0]; data[at + 1] = ink[1]; data[at + 2] = ink[2];
+          data[at + 3] = alpha < 0.002 ? 0 : Math.round(alpha * 255);
+        }
+      }
+      context.putImageData(image, 0, 0);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(element);
+    return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, []);
+  return <canvas ref={canvas} className="case-floor" aria-hidden="true" />;
 }
 
 function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
@@ -1362,6 +1441,7 @@ export default function BatchApp() {
         <div className={`studio-workspace ${view === "home" ? "is-home" : ""} ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
           {view === "home" ? (
             <section className="viewer cases-view" aria-label="案例">
+              <CaseFloor />
               <div className="viewer-heading">
                 <button type="button" className="batch-button quiet" onClick={() => setPage("create")}><Plus size={15} /> 开始生成</button>
               </div>
