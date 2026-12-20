@@ -24,7 +24,7 @@ export const cases: Case[] = [
     tags: ["换色", "清理"],
     before: "/cases/roof-before.webp", after: "/cases/roof-after.webp",
     source: "/samples/RoofingTiles012A_Color.jpg", filename: "RoofingTiles012A_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/RoofingTiles012A", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/RoofingTiles012A", outputMode: "pbr",
   },
   {
     id: "metal", title: "锈蚀金属除锈，改成拉丝不锈钢",
@@ -32,7 +32,7 @@ export const cases: Case[] = [
     tags: ["翻新"],
     before: "/cases/metal-before.webp", after: "/cases/metal-after.webp",
     source: "/samples/Metal064_Color.jpg", filename: "Metal064_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/Metal064", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/Metal064", outputMode: "pbr",
   },
   {
     id: "marble", title: "木纹改成白色大理石",
@@ -40,7 +40,7 @@ export const cases: Case[] = [
     tags: ["材质替换"],
     before: "/cases/marble-before.webp", after: "/cases/marble-after.webp",
     source: "/samples/Wood051_Color.jpg", filename: "Wood051_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/Wood051", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/Wood051", outputMode: "pbr",
   },
   {
     id: "aged", title: "六角陶砖做旧成水泥砖",
@@ -48,7 +48,7 @@ export const cases: Case[] = [
     tags: ["做旧"],
     before: "/cases/aged-before.webp", after: "/cases/aged-after.webp",
     source: `${tiles}/Color.jpg`, filename: "Tiles066_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/Tiles066", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/Tiles066", outputMode: "pbr",
   },
   {
     id: "fabric", title: "细纹织物染成深靛蓝",
@@ -56,7 +56,7 @@ export const cases: Case[] = [
     tags: ["换色"],
     before: "/cases/fabric-before.webp", after: "/cases/fabric-after.webp",
     source: "/samples/Fabric030_Color.jpg", filename: "Fabric030_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/Fabric030", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/Fabric030", outputMode: "pbr",
   },
   {
     id: "wood", title: "深色木纹改成中性冷灰",
@@ -64,6 +64,6 @@ export const cases: Case[] = [
     tags: ["换色"],
     before: "/cases/wood-before.webp", after: "/cases/wood-after.webp",
     source: "/samples/Wood051_Color.jpg", filename: "Wood051_Color.jpg",
-    sourceUrl: "https://ambientcg.com/a/Wood051", outputMode: "edit-only",
+    sourceUrl: "https://ambientcg.com/a/Wood051", outputMode: "pbr",
   },
 ];

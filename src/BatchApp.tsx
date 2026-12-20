@@ -268,8 +268,8 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
         <strong>{title}</strong>
         {comfy.state !== "checking" && <>
           <p>{comfy.state === "unreachable"
-            ? `整套 PBR 和混合 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。安装前可以先用「仅改图」或「沿用原贴图」。`
-            : `${comfy.message}。补齐后即可使用整套 PBR 和混合 PBR。`}</p>
+            ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。请先按下面的指令完成安装。`
+            : `${comfy.message}。补齐后即可生成整套 PBR。`}</p>
           <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> 复制安装指令</button>
           <details className="setup-details"><summary>查看指令内容</summary>
             <textarea readOnly value={prompt} aria-label="安装指令" onFocus={event => event.currentTarget.select()} />
@@ -629,10 +629,11 @@ export default function BatchApp() {
   // The instruction on the form belongs to the open project: it is loaded when a project is opened…
   useEffect(() => {
     if (!open) return;
+    // A project that had chosen 仅改图 before it was removed (2026-12-20) and has not run goes with 整套 PBR.
     const saved = readForm(open.fields, open.prompt);
     setObjectText(saved.text);
     setVars(saved.vars);
-    if (open.outputMode) setOutputMode(open.outputMode);
+    if (open.outputMode) setOutputMode(!open.started && open.outputMode === "edit-only" ? "pbr" : open.outputMode);
   }, [open?.id]);
   // …and saved as it is typed, so it is still there when the project is reopened. A project that has not chosen
   // an output mode yet counts as agreeing with the form: merely looking at it must not write to it. The sentence
@@ -830,7 +831,7 @@ export default function BatchApp() {
                   {vars.wear === "add" && <li>加重的裂纹和缺角主要出现在颜色图里，法线里的起伏会偏弱。</li>}
                   {metalAsked && <li>现在的输出没有金属度贴图，金属的反光做不出来。</li>}
                   {reflectionAsked && <li>倒影会被画进贴图。只写光洁度，例如「高度光亮」。</li>}
-                  {vars.style && outputMode !== "edit-only" && <li>风格只改颜色图，贴图通道仍按写实材质推断。只要图片时选「仅改图」。</li>}
+                  {vars.style && <li>风格只改颜色图，贴图通道仍按写实材质推断。</li>}
                 </ul>
                 {prompt !== objectText.trim() && <p className="prompt-result"><span>发送的指令</span>{prompt}</p>}
               </>}
@@ -838,22 +839,22 @@ export default function BatchApp() {
 
             <section className="inspector-group">
               <h3 className="field-label" id="output-mode-label">输出方式</h3>
-              <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
-                <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
-                <button type="button" aria-pressed={outputMode === "edit-only"} disabled={started} onClick={() => setOutputMode("edit-only")}>仅改图</button>
-                {reuseOffered && <>
+              {/* 整套 PBR is the one way. The two that keep a package's own maps join only when there are such maps;
+                  a project that ran with 仅改图 before it was removed (2026-12-20) still says so. */}
+              {reuseOffered
+                ? <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
+                  <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
                   <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started}
                     onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
                   <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started}
                     onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
-                </>}
-              </div>
+                </div>
+                : <p className="output-fixed">{started ? outputLabel(open?.outputMode ?? null) : "整套 PBR"}</p>}
               <p className="processing-route">
                 {started ? "项目已经开始处理，指令和输出方式不能再修改。"
-                  : outputMode === "pbr" ? "改图后由 Tatami 生成 5 个贴图通道。"
-                  : outputMode === "edit-only" ? "直接导出改图 PNG，适合批量换色。"
                   : outputMode === "hybrid" ? "底色和粗糙度由 Tatami 按改图重新生成，法线、高度、环境遮蔽沿用素材包原来的贴图。适合几何没变的修改，例如变湿、换色、清洁；画面结构变了的修改会被拒绝。"
-                  : "沿用素材包里原来的法线、粗糙度等贴图，适合只改颜色，不需要 ComfyUI。画面结构变了的修改会被拒绝。"}
+                  : outputMode === "reuse-maps" ? "沿用素材包里原来的法线、粗糙度等贴图，适合只改颜色，不需要 ComfyUI。画面结构变了的修改会被拒绝。"
+                  : "改图后由 Tatami 生成 5 个贴图通道。"}
               </p>
               {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
             </section>

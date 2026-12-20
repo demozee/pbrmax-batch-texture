@@ -2,8 +2,9 @@ import type { PromptForm } from "./promptForm";
 
 export type TaskStatus = "draft" | "queued" | "editing" | "generating" | "completed" | "failed";
 export type MapId = "basecolor" | "normal" | "height" | "roughness" | "ao";
-// pbr: Tatami generates every map; edit-only: the edited PNG alone; reuse-maps: the package's own maps;
-// hybrid: Tatami regenerates basecolor and roughness, the package's other maps are kept.
+// pbr: Tatami generates every map; reuse-maps: the package's own maps; hybrid: Tatami regenerates basecolor and
+// roughness, the package's other maps are kept. edit-only (the edited PNG alone) is no longer offered in the
+// workbench since 2026-12-20; the API still knows it for projects that ran with it.
 export type OutputMode = "pbr" | "edit-only" | "reuse-maps" | "hybrid";
 export type SourceLicense = "" | "CC0-1.0" | "Quixel Content License" | "Other";
 

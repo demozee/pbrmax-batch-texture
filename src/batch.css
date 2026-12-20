@@ -136,6 +136,8 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .compact-tabs button[aria-pressed="true"] { background: #383838; color: #f6f6f6; }
 .compact-tabs button:disabled, .compact-tabs button:disabled:hover { background: transparent; color: #6f6f6f; cursor: not-allowed; }
 .output-tabs button { flex: 1; padding: 0 4px; }
+/* The output mode when it is not a choice: the name in a bar the size of the selector above it. */
+.output-fixed { display: flex; align-items: center; min-height: 37px; margin: 0; padding: 0 12px; border-radius: 8px; border: 1px solid #323232; background: #2a2a2a; color: #f6f6f6; font-size: 12px; font-weight: 570; }
 
 .studio-workspace { min-width:0; min-height:0; display:flex; flex-direction:column; padding:0 clamp(14px,2.25vw,44px); background:linear-gradient(165deg,#1e1e1e,#292929 12%,#151515 50%); border-radius:14px; }
 /* Create page: the preview is one frameless canvas and every control floats on it. */
