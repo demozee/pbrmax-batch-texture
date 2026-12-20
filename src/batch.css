@@ -139,8 +139,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .studio-workspace.is-canvas { position:relative; padding:0; overflow:hidden; }
 .viewer { position:relative; min-height:0; flex:1; display:flex; flex-direction:column; overflow:hidden; border-radius:14px; background:#151515; }
 .viewer.is-canvas { background:transparent; border-radius:0; }
-.viewer.is-canvas > .view-tabs {
-  position:absolute; top:12px; right:12px; z-index:4; border-color:#ffffff0f; border-radius:11px; background:rgba(26,26,26,.84);
+/* The view switch and the versions switch float together over the top right corner. */
+.viewer.is-canvas > .viewer-top { position:absolute; top:12px; right:12px; z-index:4; display:flex; align-items:center; gap:8px; }
+.viewer-top .compact-tabs {
+  border-color:#ffffff0f; border-radius:11px; background:rgba(26,26,26,.84);
   -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 10px 26px rgba(0,0,0,.45);
 }
 .viewer.is-canvas .viewer-alert {
@@ -150,7 +152,7 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 }
 /* How the open project ended, when it has: it sits at the top left, clear of the view tabs at the top right. */
 .viewer.is-canvas .viewer-note {
-  position:absolute; top:12px; left:12px; z-index:5; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 270px);
+  position:absolute; top:12px; left:12px; z-index:5; display:inline-flex; align-items:center; gap:6px; max-width:calc(100% - 352px);
   padding:7px 12px; border:1px solid #3f5a45; border-radius:11px; background:rgba(24,36,27,.9); color:#c9e8d1; font-size:12px;
   -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 10px 26px rgba(0,0,0,.45);
 }
@@ -244,7 +246,51 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .map-tool:disabled, .batch-map-mark:disabled { cursor:not-allowed; opacity:.5; }
 /* Without a pointer to hover with, the buttons show on the selected thumbnail only, so the others stay visible. */
 @media (hover:none) { .batch-map.is-selected .batch-map-tools { opacity:1; visibility:visible; } }
+.batch-map-pick[draggable="true"] { cursor:grab; }
+.batch-map-pick[draggable="true"]:active { cursor:grabbing; }
 .dock-actions { display: flex; justify-content: flex-end; flex-shrink: 0; }
+
+/* The versions of the material float over the right of the canvas like the other controls, newest on top the way
+   the layers of an image are listed. They end above the toolbar and start under the view switch. */
+.viewer.is-canvas > .versions-panel {
+  position:absolute; top:57px; right:12px; z-index:4; display:flex; flex-direction:column; width:236px; max-width:calc(100% - 24px);
+  max-height:calc(100% - 161px); overflow:hidden;
+  border:1px solid #ffffff0f; border-radius:12px; background:rgba(26,26,26,.84);
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 10px 26px rgba(0,0,0,.45);
+}
+.versions-head { display:flex; flex-shrink:0; align-items:center; gap:6px; padding:8px 8px 4px 12px; color:#bdbdbd; }
+.versions-head h2 { margin:0; color:#ededed; font-size:12px; font-weight:650; }
+.versions-head > span { color:#8f8f8f; font:10.5px var(--studio-mono); }
+.versions-head .icon-action { margin-left:auto; color:#9a9a9a; }
+.versions-hint { flex-shrink:0; margin:0; padding:2px 12px 8px; color:#8f8f8f; font-size:11px; line-height:1.45; }
+.version-list { list-style:none; margin:0; padding:2px 6px 8px; overflow-y:auto; min-height:0; display:grid; gap:2px; align-content:start; scrollbar-width:thin; }
+.version-row { position:relative; display:grid; border-radius:8px; cursor:grab; }
+.version-row:active { cursor:grabbing; }
+.version-row:hover { background:#ffffff0d; }
+.version-row.is-current { background:#ffffff14; box-shadow:inset 2px 0 0 #e6e6e6; }
+.version-pick { display:grid; grid-template-columns:40px minmax(0,1fr); align-items:center; gap:8px; min-width:0; padding:6px; border:0; border-radius:8px; background:none; color:inherit; font:inherit; text-align:left; }
+.version-pick img { display:block; width:40px; height:40px; border-radius:6px; background:#292929; object-fit:cover; }
+.version-pick[aria-pressed="true"] img { outline:1.5px solid #fff; outline-offset:1.5px; }
+.version-text { display:grid; gap:2px; min-width:0; padding-right:72px; }
+.version-text strong { color:#dcdcdc; font-size:12px; font-weight:600; }
+.version-note { overflow:hidden; color:#8f8f8f; font-size:10.5px; text-overflow:ellipsis; white-space:nowrap; }
+.version-state { position:absolute; top:0; right:8px; display:inline-flex; align-items:center; gap:3px; height:28px; color:#8f8f8f; font-size:10.5px; white-space:nowrap; }
+.version-state.active, .version-state.failed { color:#e3e3e3; }
+.version-state.failed { color:#ffc5c5; }
+/* 接着改 waits over the row's corner until the row is in use. */
+.version-continue {
+  position:absolute; right:6px; bottom:6px; display:inline-flex; align-items:center; gap:3px; padding:3px 7px; border:0; border-radius:5px;
+  background:rgba(12,12,12,.88); color:#eee; font-size:10.5px; opacity:0; visibility:hidden; transition:opacity .12s, visibility .12s;
+}
+.version-row:hover .version-continue, .version-row:focus-within .version-continue { opacity:1; visibility:visible; }
+.version-continue:hover:not(:disabled) { background:#000; color:#fff; }
+.version-continue:disabled { cursor:not-allowed; opacity:.45; }
+@media (hover:none) { .version-continue { opacity:1; visibility:visible; } }
+/* A flat picture keeps clear of the panel; the model moves over by itself. */
+.viewer.has-versions .preview-stage.is-flat { padding-right:260px; }
+/* Which version this is and what it starts from, under the project's name. */
+.lineage { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; margin:0; padding:0 20px 10px; color:var(--studio-muted); font-size:11px; }
+.lineage .text-action { font-size:11px; }
 
 .material-library { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; padding: 6px 14px 18px; }
 .library-card { min-width: 0; overflow: hidden; border: 1px solid #393939; border-radius: 9px; background: #252525; }
@@ -368,8 +414,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .batch-map-mark { padding:2px 3px; }
   .map-tool { width:18px; height:18px; }
   .map-tool svg { width:11px; height:11px; }
+  /* The versions switch made the group at the top right wider; the readout keeps clear of it. */
+  .viewer.is-canvas .stage-readout { left:calc(50% - 44px); }
   .stage-tools { gap:5px; padding-left:8px; }
-  .inspector-scroll,.inspector-footer,.inspector-top { padding-inline:14px; }
+  .inspector-scroll,.inspector-footer,.inspector-top,.lineage { padding-inline:14px; }
 }
 @media (max-width:980px) {
   .viewer.is-canvas .viewer-dock { margin:0 auto; }
@@ -410,6 +458,12 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   /* The tabs span more of the top here and the toolbar sits under the canvas, so the note goes just below the tabs. */
   .viewer.is-canvas .viewer-note { top:58px; max-width:calc(100% - 24px); }
   .viewer.is-canvas:has(.viewer-note) .viewer-alert { top:100px; }
+  /* Phone: the versions are an overlay over the whole canvas. They end above the toolbar, which sits in the flow
+     here, and start under the note when there is one. */
+  .viewer.is-canvas > .versions-panel { max-height:calc(100% - 268px); }
+  .viewer.is-canvas:has(.viewer-note) > .versions-panel { top:100px; max-height:calc(100% - 311px); }
+  .viewer.is-canvas .stage-readout { left:50%; }
+  .viewer.has-versions .preview-stage.is-flat { padding-right:clamp(14px,3%,40px); }
   .studio-inspector { grid-row:3; }
   .viewer { flex:auto; }
   .preview-stage { height:min(85vw,420px); flex:auto; }

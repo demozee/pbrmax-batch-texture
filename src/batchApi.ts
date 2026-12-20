@@ -56,6 +56,10 @@ export interface Project {
   covers: string[];
   // How the instruction was typed in the form while the project had not run; null for one set whole.
   fields: PromptForm | null;
+  // The versions of one material are numbered in the order they were made; parent says which version this one
+  // starts from, null for the first.
+  version: number;
+  parent: { projectId: string; version: number; name: string; file: "edited" | "original" } | null;
 }
 
 // What 整套 PBR needs from ComfyUI; null in demo mode, where maps are generated locally.
@@ -122,6 +126,13 @@ export const batchApi = {
     body: JSON.stringify({ ids, prompt, outputMode }),
   }),
   retry: (id: string) => call<BatchTask>(`/tasks/${id}/retry`, { method: "POST" }),
+  // The next version of a material: what an earlier version made becomes the input of a new project, its edited
+  // picture by default, or of one texture of it when taskId is given.
+  derive: (projectId: string, options: { file: "edited" | "original"; taskId?: string }) => call<{ projectId: string; tasks: BatchTask[] }>(`/projects/${projectId}/derive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(options),
+  }),
   // One file of a finished texture on its own; the server names the download.
   mapFile: (id: string, name: TextureFile) => `/batch-api/tasks/${id}/file/${name}`,
   // A file fixed elsewhere takes the place of the generated one in every view and in the ZIP. The generated

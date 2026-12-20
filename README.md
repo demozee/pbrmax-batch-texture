@@ -101,6 +101,17 @@ COMFY_URL=http://127.0.0.1:8188
 - PNG 按原样保存，16 位的高度图不会降成 8 位；JPG 和 WebP 会转成 PNG。单张上限 20 MB 和 5000 万像素。原始贴图只用于生成，不能替换。
 - 替换过的文件列在 `material.json` 的 `replacedFiles` 里。
 
+## 在结果上继续改
+
+一个材质的每一次生成是一个「版本」。有了结果之后，预览区右上角的「版本」会自己展开，像图层面板一样列出这个材质的每一版，最下面是最初的原图。
+
+- 点一版，画布和左栏切到那一版。
+- 把一版拖到左边的「输入贴图」，就新建了下一版：它的输入是这一版的改图结果，指令重新写。鼠标停在一版上也有「接着改」按钮；工具条上的「改图结果」「原始贴图」缩略图同样可以拖过去，从那一张接着改。
+- 下一版默认整套 PBR，五个通道全部重新生成；上一版里替换过的贴图不会带过去。
+- 左栏写明这一版从哪一版来，可以点回去。项目列表里每一版是一张卡片，名称默认带「· 第 N 版」。
+
+面板打开时模型会自动让到左边，不会挡住。面板可以收起，会记住选择；手机宽度下默认收起。
+
 示例素材和案例原图来自 ambientCG，采用 CC0 1.0。 [Tiles 066](https://ambientcg.com/a/Tiles066) · [Fabric 030](https://ambientcg.com/a/Fabric030) · [Wood 051](https://ambientcg.com/a/Wood051) · [Roofing Tiles 012A](https://ambientcg.com/a/RoofingTiles012A) · [Metal 064](https://ambientcg.com/a/Metal064) · [许可](https://docs.ambientcg.com/license/)。案例的结果图是图像模型对这些原图的真实输出。案例页的材质球是同一批贴图用 `scripts/render-case-spheres.mjs` 离线渲染的图片，原图和结果用同样的光照渲染，表面的起伏由贴图的明暗推导，只用于展示。更换案例图后运行 `node scripts/render-case-spheres.mjs public/cases 名称=贴图路径` 重新渲染。
 
 工作流与服务文档。 [Comfy Tatami 官方模板](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_tatami_i2mat.json) · [模型权重及许可](https://huggingface.co/Comfy-Org/Comfy-Tatami) · [Gemini 图像编辑](https://aistudio.google.com/docs/image-generation#gemini-image-editing)

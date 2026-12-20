@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Folders, Grid2X2,
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
@@ -71,10 +71,15 @@ const flatReasons = {
   webgl: "这个浏览器打不开 3D 预览，现在显示的是平面图：模型、重复和重置视角都不起作用",
   image: "这张贴图没能加载出来，现在显示的是平面图：模型、重复和重置视角都不起作用",
 };
+// The versions panel is this wide; the model moves half of that to the left, into the middle of what is left.
+const VERSIONS_WIDTH = 236;
+const VERSIONS_SHIFT = VERSIONS_WIDTH / 2;
 type Surface = "auto" | "original" | "edited" | MapId;
 type ViewMode = "material" | "single" | "tiled";
 type ImageView = { id: Exclude<Surface, "auto">; label: string; url?: string | null };
 type Page = "home" | "create" | "projects";
+// A version on its way to 输入贴图, to be what the next one starts from.
+type VersionDrag = { projectId: string; taskId?: string; file: "edited" | "original"; label: string };
 
 function active(task: BatchTask) {
   return ["queued", "editing", "generating"].includes(task.status);
@@ -120,6 +125,25 @@ function projectBadge(project: Project) {
   return project.active ? "active" : project.failed ? "failed" : "done";
 }
 
+// The versions of one material, oldest first: the first one and everything made from any of them. A version
+// whose parent is gone counts as the first.
+function materialVersions(open: Project, all: Project[]) {
+  const byId = new Map(all.map(project => [project.id, project]));
+  let first = open;
+  for (let step = 0; step < all.length; step++) {
+    const up = first.parent && byId.get(first.parent.projectId);
+    if (!up || up === first) break;
+    first = up;
+  }
+  const found = [first];
+  for (let index = 0; index < found.length; index++) {
+    for (const project of all) {
+      if (project !== first && project.parent?.projectId === found[index].id && !found.includes(project)) found.push(project);
+    }
+  }
+  return found.sort((a, b) => a.createdAt - b.createdAt);
+}
+
 function Preview({ url, label, tiled }: { url: string; label: string; tiled: boolean }) {
   const [ratio, setRatio] = useState(1);
   const [unavailable, setUnavailable] = useState(false);
@@ -142,10 +166,12 @@ function Preview({ url, label, tiled }: { url: string; label: string; tiled: boo
 
 // One image of the toolbar. The thumbnail picks what is shown; the files of a finished texture can also be taken
 // out one by one and sent back after a fix. Those two wait over the thumbnail until the tile is in use, and a
-// replaced one says so on the thumbnail itself, where the mark is the way back to what the run produced.
+// replaced one says so on the thumbnail itself, where the mark is the way back to what the run produced. The
+// source and the edited picture can also be taken onto 输入贴图 as the start of the next version.
 type MapTool = { label: string; title: string; icon: ReactNode; run: () => void };
-function TextureTile({ image, selected, onSelect, replaced, busy, onDownload, onReplace, onRestore }: {
+function TextureTile({ image, selected, onSelect, replaced, busy, dragLabel, onDragStart, onDragEnd, onDownload, onReplace, onRestore }: {
   image: ImageView; selected: boolean; onSelect: () => void; replaced?: boolean; busy?: boolean;
+  dragLabel?: string; onDragStart?: (event: ReactDragEvent<HTMLElement>) => void; onDragEnd?: () => void;
   onDownload?: () => void; onReplace?: () => void; onRestore?: () => void;
 }) {
   const tools: MapTool[] = [];
@@ -153,7 +179,8 @@ function TextureTile({ image, selected, onSelect, replaced, busy, onDownload, on
   if (onReplace) tools.push({ label: `替换${image.label}`, title: "上传在本地改过的这一张", icon: <Upload size={12} />, run: onReplace });
   return (
     <div className={selected ? "batch-map is-selected" : "batch-map"}>
-      <button type="button" className="batch-map-pick" disabled={!image.url} onClick={onSelect}
+      <button type="button" className="batch-map-pick" disabled={!image.url} onClick={onSelect} draggable={Boolean(onDragStart)}
+        onDragStart={onDragStart} onDragEnd={onDragEnd} title={dragLabel ? `可以拖到「输入贴图」，以${dragLabel}为起点接着改` : undefined}
         aria-pressed={selected} aria-label={`预览${image.label}`}>
         <span className="batch-map-image">
           {image.url ? <img src={image.url} alt="" loading="lazy" /> : <ScanLine size={18} strokeWidth={1.35} />}
@@ -308,6 +335,51 @@ function ProjectName({ project, onRename }: { project: Project; onRename: (name:
   );
 }
 
+// One line of the versions panel. `drag` is what the row hands over when it is taken onto 输入贴图.
+type VersionRow = {
+  key: string; project: Project; title: string; note: string; image: string;
+  state: string; badge: string; drag: VersionDrag; canContinue: boolean;
+};
+
+// The versions of one material, newest first, the way the layers of an image are listed, with the picture they
+// were all made from at the bottom. A click shows a version; taking one onto 输入贴图 starts the next from it.
+function VersionsPanel({ rows, openId, onClose, onOpen, onDrag, onContinue }: {
+  rows: VersionRow[]; openId: string; onClose: () => void; onOpen: (id: string) => void;
+  onDrag: (event: ReactDragEvent<HTMLElement> | null, row: VersionRow | null) => void; onContinue: (row: VersionRow) => void;
+}) {
+  return (
+    <aside className="versions-panel" aria-label="版本">
+      <div className="versions-head">
+        <Layers3 size={14} /><h2>版本</h2><span>{Math.max(rows.length - 1, 0)}</span>
+        <button type="button" className="icon-action" aria-label="收起版本" title="收起" onClick={onClose}><X size={14} /></button>
+      </div>
+      <p className="versions-hint">把一版拖到左边的「输入贴图」，就能在它的基础上接着改</p>
+      <ul className="version-list">
+        {rows.map(row => {
+          const current = row.key !== "origin" && row.project.id === openId;
+          const fromOrigin = row.drag.file === "original";
+          return <li key={row.key} className={current ? "version-row is-current" : "version-row"} draggable
+            onDragStart={event => onDrag(event, row)} onDragEnd={() => onDrag(null, null)}>
+            <button type="button" className="version-pick" aria-pressed={current} title={current ? undefined : `查看${row.title}`}
+              onClick={() => { if (!current) onOpen(row.project.id); }}>
+              {row.image && <img src={row.image} alt="" />}
+              <span className="version-text"><strong>{row.title}</strong><span className="version-note" title={row.note}>{row.note}</span></span>
+            </button>
+            <span className={`version-state ${row.badge}`}>
+              {row.badge === "active" ? <LoaderCircle size={11} className="spinning" /> : row.badge === "failed" ? <CircleAlert size={11} />
+                : row.badge === "done" ? <Check size={11} strokeWidth={2.6} /> : null}{row.state}
+            </span>
+            <button type="button" className="version-continue" disabled={!row.canContinue}
+              title={fromOrigin ? "以原图为起点新建一版，换一条指令" : `以${row.title}的改图结果为起点新建一版`}
+              aria-label={fromOrigin ? "从原图新建一版" : `接着${row.title}改`}
+              onClick={() => onContinue(row)}><Sparkles size={12} />接着改</button>
+          </li>;
+        })}
+      </ul>
+    </aside>
+  );
+}
+
 function ProjectCard({ project, onOpen, onRename, onDelete }: {
   project: Project; onOpen: () => void; onRename: (name: string) => Promise<void>; onDelete: () => Promise<void>;
 }) {
@@ -415,6 +487,28 @@ export default function BatchApp() {
   const [outputMode, setOutputMode] = useState<OutputMode>("pbr");
   const [busy, setBusy] = useState("");
   const [dragging, setDragging] = useState(false);
+  // What is being taken onto 输入贴图 from the versions panel or the toolbar, and what the zone says while it hovers.
+  const versionDrag = useRef<VersionDrag | null>(null);
+  const [dragLabel, setDragLabel] = useState("");
+  // The versions panel shows itself once a version can be continued from, until the user puts it away; that
+  // choice is remembered.
+  const [versionsChoice, setVersionsChoice] = useState<"" | "open" | "closed">(() => {
+    try { const stored = localStorage.getItem("pbr.versions"); return stored === "closed" || stored === "open" ? stored : ""; } catch { return ""; }
+  });
+  useEffect(() => {
+    try {
+      if (versionsChoice) localStorage.setItem("pbr.versions", versionsChoice);
+      else localStorage.removeItem("pbr.versions");
+    } catch { /* then it is remembered for this page only */ }
+  }, [versionsChoice]);
+  // On a phone the versions panel would cover the model, so it waits to be asked for.
+  const [phone, setPhone] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 760px)");
+    const change = () => setPhone(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
   const [note, setNote] = useState<Note | "">("");
   const setNotice = (text: string) => setNote(text ? { text } : "");
   const [errors, setErrors] = useState<string[]>([]);
@@ -546,6 +640,30 @@ export default function BatchApp() {
     } }], { prompt: item.prompt, outputMode: item.outputMode, fields: null });
     // The new project is already open by now, so the replaced one must not close it on its way out.
     if (created && previous && previous !== created) await deleteProject(previous, false).catch(() => {});
+  }
+
+  // The next version of the material: what this version made becomes the input of a project of its own, opened at
+  // once with an empty instruction. The earlier version stays as it was.
+  async function deriveVersion(drag: VersionDrag) {
+    const source = projects.find(project => project.id === drag.projectId);
+    if (!source) return;
+    await action("正在新建下一版", async () => {
+      const made = await batchApi.derive(source.id, { file: drag.file, ...(drag.taskId ? { taskId: drag.taskId } : {}) });
+      const list = await batchApi.projects();
+      const created = list.find(project => project.id === made.projectId);
+      setProjects(list);
+      if (!created) throw new Error("新一版没有建成");
+      openProject(created.id);
+      setNotice(`已新建第 ${created.version} 版，起点是${drag.label}。写下这次要怎么改`);
+    });
+  }
+
+  // A version picked up from the panel or the toolbar; nothing when it is let go.
+  function startVersionDrag(event: ReactDragEvent<HTMLElement> | null, drag: VersionDrag | null) {
+    versionDrag.current = drag;
+    if (!event || !drag) { setDragLabel(""); return; }
+    event.dataTransfer.setData("application/x-pbr-version", JSON.stringify(drag));
+    event.dataTransfer.effectAllowed = "copy";
   }
 
   async function action(label: string, work: () => Promise<void>) {
@@ -711,6 +829,42 @@ export default function BatchApp() {
       onDownload: () => downloadFile(id), onReplace: () => askReplace(id), onRestore: () => void restoreFile(id),
     };
   }
+  // 原始贴图 and 改图结果 can be taken onto 输入贴图 as well, to start the next version from that one texture.
+  function dragActions(id: ImageView["id"]) {
+    if (!open || !selected) return {};
+    const take = (file: "edited" | "original", dragLabel: string) => ({
+      dragLabel,
+      onDragStart: (event: ReactDragEvent<HTMLElement>) => startVersionDrag(event, { projectId: open.id, taskId: selected.id, file, label: dragLabel }),
+      onDragEnd: () => startVersionDrag(null, null),
+    });
+    if (id === "original") return take("original", `第 ${open.version} 版的原图`);
+    if (id === "edited" && edited) return take("edited", `第 ${open.version} 版的改图结果`);
+    return {};
+  }
+  // The versions of the open material, newest first, with the picture they were all made from at the bottom.
+  const material = open ? materialVersions(open, projects) : [];
+  const firstVersion = material[0];
+  const originTask = firstVersion ? jobs.find(task => task.projectId === firstVersion.id) : undefined;
+  const versionRows: VersionRow[] = [
+    ...[...material].reverse().map(project => ({
+      key: project.id, project, title: `第 ${project.version} 版`,
+      note: project.prompt || "还没写指令", image: project.covers[0] ?? "",
+      state: projectState(project), badge: projectBadge(project),
+      drag: { projectId: project.id, file: "edited" as const, label: `第 ${project.version} 版的改图结果` },
+      canContinue: project.completed > 0,
+    })),
+    ...(firstVersion ? [{
+      key: "origin", project: firstVersion, title: "原图",
+      note: firstVersion.total > 1 ? `最初导入的 ${firstVersion.total} 张贴图` : "最初导入的贴图",
+      image: originTask?.originalUrl ?? "", state: "", badge: "",
+      drag: { projectId: firstVersion.id, file: "original" as const, label: "最初导入的原图" }, canContinue: true,
+    }] : []),
+  ];
+  const versionsShown = Boolean(open) && (versionsChoice === "open"
+    || (versionsChoice !== "closed" && !phone && material.some(project => project.completed > 0)));
+  // Which version this one starts from, and whether that one is still there to go back to.
+  const parent = open?.parent ?? null;
+  const parentExists = Boolean(parent) && projects.some(project => project.id === parent?.projectId);
 
   // A thumbnail says what is shown: what the model wears in the 3D view, or which image the flat views show. It
   // never changes the view; the tabs above do that (2026-12-20 按用户要求改，原来点数据图会切到单张).
@@ -812,19 +966,32 @@ export default function BatchApp() {
             <span>{!open ? "未新建项目" : !open.started ? `${drafts.length} 张待处理`
               : running ? `处理中 ${progress}` : open.failed ? `${open.completed}/${open.total} 已完成` : "已完成"}</span>
           </div>
+          {/* A version of a material says which one it starts from, with a way back to that one. */}
+          {open && (parent || material.length > 1) && <p className="lineage">
+            <span>{parent ? `第 ${open.version} 版 · 起点是${parent.file === "original" ? "原图" : `第 ${parent.version} 版的改图结果`}` : `第 ${open.version} 版`}</span>
+            {parent && parentExists && parent.file === "edited" && <button type="button" className="text-action" onClick={() => openProject(parent.projectId)}>查看第 {parent.version} 版</button>}
+          </p>}
           <div className="inspector-scroll">
             <section className="inspector-group">
               <div className="inspector-heading"><h3>输入贴图</h3>
                 <button type="button" className="text-action" onClick={() => setLibrary(true)}>示例材质 <ArrowUpRight size={12} /></button>
               </div>
-              <button type="button" className={`drop-zone ${dragging ? "dragging" : ""}`} disabled={Boolean(busy)}
+              <button type="button" className={`drop-zone ${dragging || dragLabel ? "dragging" : ""}`} disabled={Boolean(busy)}
                 onClick={() => fileInput.current?.click()}
-                onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) void importFiles(event.dataTransfer.files); }}>
+                onDragOver={event => { event.preventDefault(); if (busy) return; if (versionDrag.current) setDragLabel(versionDrag.current.label); else setDragging(true); }}
+                onDragLeave={() => { setDragging(false); setDragLabel(""); }}
+                onDrop={event => {
+                  event.preventDefault();
+                  setDragging(false); setDragLabel("");
+                  const taken = versionDrag.current;
+                  versionDrag.current = null;
+                  if (busy) return;
+                  // A version let go here starts the next one; anything else is a file and founds a project.
+                  if (taken) void deriveVersion(taken); else void importFiles(event.dataTransfer.files);
+                }}>
                 <span className="drop-icon"><Upload size={17} /></span>
-                <strong>选择或拖入贴图 / ZIP</strong>
-                <span>拖入即新建项目</span>
+                <strong>{dragLabel ? `松手：以${dragLabel}为起点` : "选择或拖入贴图 / ZIP"}</strong>
+                <span>{dragLabel ? "新建下一版，指令重新写" : "拖入即新建项目"}</span>
               </button>
             </section>
 
@@ -947,7 +1114,7 @@ export default function BatchApp() {
               )}
             </section>
           ) : (<>
-            <section className={`viewer ${library ? "" : "is-canvas"}`} aria-label={library ? "示例材质" : "材质预览"}>
+            <section className={`viewer ${library ? "" : "is-canvas"}${versionsShown && !library ? " has-versions" : ""}`} aria-label={library ? "示例材质" : "材质预览"}>
               {library ? (
                 <>
                   <div className="viewer-heading">
@@ -966,11 +1133,19 @@ export default function BatchApp() {
                 </>
               ) : (
                 <>
-                  <div className="compact-tabs view-tabs" aria-label="预览方式">
-                    <button type="button" aria-pressed={viewMode === "material"}
-                      onClick={() => setViewMode("material")}><Box size={15} /> 3D 材质</button>
-                    <button type="button" aria-pressed={viewMode === "single"} onClick={() => setViewMode("single")}><ImageIcon size={15} /> 单张</button>
-                    <button type="button" aria-pressed={viewMode === "tiled"} onClick={() => setViewMode("tiled")}><Grid2X2 size={15} /> 2×2 平铺</button>
+                  <div className="viewer-top">
+                    <div className="compact-tabs view-tabs" aria-label="预览方式">
+                      <button type="button" aria-pressed={viewMode === "material"}
+                        onClick={() => setViewMode("material")}><Box size={15} /> 3D 材质</button>
+                      <button type="button" aria-pressed={viewMode === "single"} onClick={() => setViewMode("single")}><ImageIcon size={15} /> 单张</button>
+                      <button type="button" aria-pressed={viewMode === "tiled"} onClick={() => setViewMode("tiled")}><Grid2X2 size={15} /> 2×2 平铺</button>
+                    </div>
+                    {/* The versions of the material, listed like the layers of an image. */}
+                    <div className="compact-tabs versions-toggle">
+                      <button type="button" aria-pressed={versionsShown} aria-label="版本"
+                        title={versionsShown ? "收起右边的版本面板" : "这个材质的每一版。把一版拖到「输入贴图」，就能在它的基础上接着改"}
+                        onClick={() => setVersionsChoice(versionsShown ? "closed" : "open")}><Layers3 size={15} /></button>
+                    </div>
                   </div>
 
                   {selected?.error && <div role="alert" className="batch-alert viewer-alert">{selected.error}</div>}
@@ -985,7 +1160,7 @@ export default function BatchApp() {
                           key={label} color={materialColor} hideColor={false} normal={wornMaps.normal}
                           height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
-                          shape={shape} repeat={repeat} reset={reset} label={label} onFlat={setFlatModel}
+                          shape={shape} repeat={repeat} reset={reset} label={label} shift={versionsShown ? VERSIONS_SHIFT : 0} onFlat={setFlatModel}
                         />
                       </Suspense>
                     </> : current.url && <Preview key={current.url} url={current.url} label={current.label} tiled={viewMode === "tiled"} />}
@@ -1007,7 +1182,7 @@ export default function BatchApp() {
                     <div className="dock-maps">
                       {/* Only what exists: a map gets its thumbnail once it has been generated. */}
                       {(selected || !sample.maps) && <div className="dock-sources">
-                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} />)}
+                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} {...dragActions(image.id)} />)}
                       </div>}
                       {showMaps && <div className="dock-channels" aria-label="PBR 贴图">
                         {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} />)}
@@ -1036,6 +1211,9 @@ export default function BatchApp() {
                         onClick={() => void action("正在重试", async () => record(await batchApi.retry(selected.id)))}><RotateCcw size={15} /> 重试任务</button>}
                     </div>
                   </div>
+                  {versionsShown && <VersionsPanel rows={versionRows} openId={openId} onClose={() => setVersionsChoice("closed")}
+                    onOpen={id => openProject(id)} onContinue={row => void deriveVersion(row.drag)}
+                    onDrag={(event, row) => startVersionDrag(event, row ? row.drag : null)} />}
                 </>
               )}
             </section>

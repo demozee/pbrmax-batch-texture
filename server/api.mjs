@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
 import JSZip from "jszip";
@@ -295,6 +295,69 @@ export function createBatchApi(env = process.env) {
     return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
   }
 
+  // The versions of one material: the first one and everything made from any of them, in the order they were
+  // made. A version whose parent is gone counts as the first.
+  function materialVersions(project) {
+    const byId = new Map(projects.map(item => [item.id, item]));
+    let first = project;
+    for (let step = 0; step < projects.length; step++) {
+      const up = first.parent && byId.get(first.parent.projectId);
+      if (!up || up === first) break;
+      first = up;
+    }
+    const all = [first];
+    for (let index = 0; index < all.length; index++) {
+      for (const child of projects) {
+        if (child !== first && child.parent?.projectId === all[index].id && !all.includes(child)) all.push(child);
+      }
+    }
+    return all;
+  }
+
+  // A new version of a material: what an earlier version made becomes the input of a project of its own, so
+  // the earlier version stays as it was. The versions of one material are numbered in the order they were
+  // made, whichever of them each one starts from.
+  async function deriveVersion(project, { file = "edited", taskId = "" } = {}) {
+    if (!["edited", "original"].includes(file)) throw new HttpError(400, "请选择从哪张图接着改");
+    if (typeof taskId !== "string") throw new HttpError(400, "请求格式无效");
+    const own = tasks.filter(task => task.projectId === project.id && (!taskId || task.id === taskId));
+    if (taskId && !own.length) throw new HttpError(404, "贴图不存在");
+    // Only what exists can be a start: a version still being made has no result to take.
+    const sources = own.filter(task => file === "original"
+      ? existsSync(taskPath(task, `original.${task.format}`))
+      : hasFile(task, "edited") && existsSync(imageFile(task, "edited").file));
+    if (!sources.length) throw new HttpError(409, file === "original" ? "这一版没有可用的原始贴图" : "这一版还没有生成结果");
+    const version = Math.max(...materialVersions(project).map(item => item.version ?? 1)) + 1;
+    const suffix = ` · 第 ${version} 版`;
+    const base = project.name.replace(/\s*·\s*第\s*\d+\s*版$/, "");
+    const created = newProject({
+      name: `${base.slice(0, 60 - suffix.length)}${suffix}`,
+      outputMode: "pbr",
+      version,
+      parent: { projectId: project.id, version: project.version ?? 1, name: project.name, file },
+    });
+    for (const source of sources) {
+      const { file: from, format } = imageFile(source, file);
+      const info = await sharp(from).metadata();
+      const task = {
+        id: randomUUID(), projectId: created.id,
+        // The texture keeps its name, marked as the version it starts: name_v2.png.
+        name: file === "original" ? source.name : `${safeName(source.name).replace(/_v\d+$/, "")}_v${version}.${format}`,
+        sourceUrl: source.sourceUrl, sourceLicense: source.sourceLicense ?? null,
+        licenseConfirmation: source.licenseConfirmation ?? null,
+        format, width: info.width, height: info.height,
+        status: "draft", createdAt: Date.now(), mode: demo ? "demo" : "live",
+        model: providers.model, prompt: "", error: null, hasEdited: false, promptId: null,
+        derivedFrom: { taskId: source.id, file },
+      };
+      mkdirSync(join(dataDir, task.id));
+      copyFileSync(from, taskPath(task, `original.${format}`));
+      tasks.push(task);
+    }
+    save();
+    return created;
+  }
+
   // A finished texture's files can be replaced one by one from the workbench: a map is taken out, fixed elsewhere
   // and sent back. What the run produced stays on disk as it was; the replacement is kept beside it as
   // <name>.custom.png, and the views and the ZIP take the replacement while it exists.
@@ -338,7 +401,7 @@ export function createBatchApi(env = process.env) {
 
   // custom is left out of what the client gets, besides the list of names under `replaced`; it still decides
   // the address of each file.
-  function publicTask({ promptId, format, sourceMaps, custom, ...task }) {
+  function publicTask({ promptId, format, sourceMaps, custom, derivedFrom, ...task }) {
     const url = name => imageUrl(task, name, custom?.[name]);
     return {
       ...task,
@@ -362,6 +425,8 @@ export function createBatchApi(env = process.env) {
     return {
       id: project.id, name: project.name, prompt: project.prompt, outputMode: project.outputMode,
       fields: project.fields ?? null,
+      // Versions are numbered in the order they were made; parent says which version this one starts from.
+      version: project.version ?? 1, parent: project.parent ?? null,
       createdAt: project.createdAt, total: own.length, completed, failed: count("failed"),
       drafts: count("draft"),
       // Started once any texture has left the draft state; the instruction is fixed from then on.
@@ -485,6 +550,8 @@ export function createBatchApi(env = process.env) {
       const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
       folder.file("edited.png", createReadStream(imageFile(task, "edited").file));
       for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(imageFile(task, map).file));
+      const project = projects.find(item => item.id === task.projectId);
+      const previous = project?.parent ? `第 ${project.parent.version} 版` : "";
       folder.file("material.json", JSON.stringify({
         sourceFile: task.name,
         sourceUrl: task.sourceUrl || null,
@@ -495,6 +562,8 @@ export function createBatchApi(env = process.env) {
         prompt: task.prompt,
         mode: task.mode,
         outputMode: task.outputMode ?? "pbr",
+        // Which version of its material this texture is, and the version it was made from when it is not the first.
+        ...(project?.version ? { version: project.version, ...(previous ? { previousVersion: previous } : {}) } : {}),
         imageEditor: task.mode === "demo" ? "local-demo" : task.model,
         ...(task.editor ? { imageProvider: task.editor } : {}),
         mapGenerator: !outputMaps.length ? null
@@ -558,6 +627,20 @@ export function createBatchApi(env = process.env) {
         if (method !== "GET") throw new HttpError(404, "请求不存在");
         return await download(res, tasks.filter(task => task.projectId === project.id && task.status === "completed"),
           `pbrmax-project-${project.id.slice(0, 8)}`);
+      }
+      // The next version of a material starts from what this one made: its edited picture by default, or the
+      // source picture to make the first version again with another instruction.
+      const deriveRoute = /^\/batch-api\/projects\/([\da-f-]{36})\/derive$/.exec(pathname);
+      if (deriveRoute) {
+        const project = projects.find(item => item.id === deriveRoute[1]);
+        if (!project) throw new HttpError(404, "项目不存在");
+        if (method !== "POST") throw new HttpError(404, "请求不存在");
+        if (req.headers["content-type"] !== "application/json") throw new HttpError(415, "请求格式无效");
+        let payload;
+        try { payload = JSON.parse(await readBody(req, 4 * 1024)) || {}; } catch { throw new HttpError(400, "请求格式无效");
+        }
+        const created = await deriveVersion(project, payload);
+        return json(res, 201, { projectId: created.id, tasks: tasks.filter(task => task.projectId === created.id).map(publicTask) });
       }
       const editId = projectIdPattern.test(pathname.split("/").at(-1) ?? "") ? pathname.split("/").at(-1) : "";
       if (pathname === `/batch-api/projects/${editId}` && ["PATCH", "DELETE"].includes(method)) {
