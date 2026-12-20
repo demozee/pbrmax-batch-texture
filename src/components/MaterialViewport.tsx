@@ -25,8 +25,6 @@ type ViewportProps = {
   repeat: number;
   reset: number;
   label: string;
-  // How far left the model sits in pixels, so it stays clear of the versions panel while that is open.
-  shift: number;
   // Told when the model gives way to the flat image and when it is back, since the model controls do nothing
   // in between.
   onFlat?: (reason: FlatReason | null) => void;
@@ -124,12 +122,11 @@ function clearMesh(engine: Engine) {
 }
 
 export default function MaterialViewport({
-  color, hideColor, normal, height, roughness, ao, normalY, shape, repeat, reset, label, shift, onFlat,
+  color, hideColor, normal, height, roughness, ao, normalY, shape, repeat, reset, label, onFlat,
 }: ViewportProps) {
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null);
   const repeatValue = useRef(repeat);
-  const shiftValue = useRef(shift);
   const frame = useRef({ width: 0, height: 0 });
   const [aspect, setAspect] = useState(1);
   const [noWebgl, setNoWebgl] = useState(false);
@@ -138,8 +135,8 @@ export default function MaterialViewport({
   useEffect(() => setFallback(false), [color]);
   useEffect(() => { onFlat?.(noWebgl ? "webgl" : fallback ? "image" : null); }, [noWebgl, fallback, onFlat]);
 
-  // Where the model sits in the canvas: a little above the middle, clear of the toolbar at the foot, and to the
-  // left of the versions panel while that is open.
+  // Where the model sits in the canvas: a little above the middle, clear of the toolbar at the foot. The versions
+  // panel floats over the canvas and the model stays where it is, whatever is open over it.
   function frameView(state: Engine) {
     const { width, height } = frame.current;
     if (!width || !height) return;
@@ -147,11 +144,9 @@ export default function MaterialViewport({
     state.camera.aspect = width / height;
     // Keep the same material readable in the narrower mobile viewport.
     state.camera.fov = state.camera.aspect < 1 ? Math.min(46, 31 / state.camera.aspect) : 31;
-    // The floating toolbar covers the foot of the canvas, so the model sits a little above the middle. On a phone
-    // the versions panel overlays the whole canvas, so there is nothing to make room for.
-    const phone = window.matchMedia("(max-width: 760px)").matches;
-    const lift = phone ? 0 : Math.round(Math.min(44, height * 0.065));
-    state.camera.setViewOffset(width, height, phone ? 0 : Math.round(shiftValue.current), lift, width, height);
+    // On a phone the toolbar sits under the canvas instead, so the model stays in the middle.
+    const lift = window.matchMedia("(max-width: 760px)").matches ? 0 : Math.round(Math.min(44, height * 0.065));
+    state.camera.setViewOffset(width, height, 0, lift, width, height);
     state.render();
   }
 
@@ -338,11 +333,6 @@ export default function MaterialViewport({
     for (const texture of state.textures) texture.repeat.setScalar(repeat);
     state.render();
   }, [repeat]);
-
-  useEffect(() => {
-    shiftValue.current = shift;
-    if (engine.current) frameView(engine.current);
-  }, [shift]);
 
   useEffect(() => {
     engine.current?.controls.reset();

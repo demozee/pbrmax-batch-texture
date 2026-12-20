@@ -71,9 +71,6 @@ const flatReasons = {
   webgl: "这个浏览器打不开 3D 预览，现在显示的是平面图：模型、重复和重置视角都不起作用",
   image: "这张贴图没能加载出来，现在显示的是平面图：模型、重复和重置视角都不起作用",
 };
-// The versions panel is this wide; the model moves half of that to the left, into the middle of what is left.
-const VERSIONS_WIDTH = 236;
-const VERSIONS_SHIFT = VERSIONS_WIDTH / 2;
 type Surface = "auto" | "original" | "edited" | MapId;
 type ViewMode = "material" | "single" | "tiled";
 type ImageView = { id: Exclude<Surface, "auto">; label: string; url?: string | null };
@@ -1179,7 +1176,7 @@ export default function BatchApp() {
               )}
             </section>
           ) : (<>
-            <section className={`viewer ${library ? "" : "is-canvas"}${versionsShown && !library ? " has-versions" : ""}`} aria-label={library ? "示例材质" : "材质预览"}>
+            <section className={`viewer ${library ? "" : "is-canvas"}`} aria-label={library ? "示例材质" : "材质预览"}>
               {library ? (
                 <>
                   <div className="viewer-heading">
@@ -1225,7 +1222,7 @@ export default function BatchApp() {
                           key={label} color={materialColor} hideColor={false} normal={wornMaps.normal}
                           height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
-                          shape={shape} repeat={repeat} reset={reset} label={label} shift={versionsShown ? VERSIONS_SHIFT : 0} onFlat={setFlatModel}
+                          shape={shape} repeat={repeat} reset={reset} label={label} onFlat={setFlatModel}
                         />
                       </Suspense>
                     </> : current.url && <Preview key={current.url} url={current.url} label={current.label} tiled={viewMode === "tiled"} />}

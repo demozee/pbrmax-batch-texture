@@ -251,7 +251,8 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .dock-actions { display: flex; justify-content: flex-end; flex-shrink: 0; }
 
 /* The versions of the material float over the right of the canvas like the other controls, newest on top the way
-   the layers of an image are listed. They end above the toolbar and start under the view switch. */
+   the layers of an image are listed. They end above the toolbar and start under the view switch. Nothing on the
+   canvas moves for them: the model and the flat picture stay where they are whether the panel is open or not. */
 .viewer.is-canvas > .versions-panel {
   position:absolute; top:57px; right:12px; z-index:4; display:flex; flex-direction:column; width:236px; max-width:calc(100% - 24px);
   max-height:calc(100% - 161px); overflow:hidden;
@@ -300,8 +301,6 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .version-menu-item:hover:not(:disabled), .version-menu-item:focus-visible { background:#2f2f2f; color:#fff; }
 .version-menu-item.danger { color:#ffb9b9; }
 .version-menu-item:disabled { color:#777; cursor:not-allowed; }
-/* A flat picture keeps clear of the panel; the model moves over by itself. */
-.viewer.has-versions .preview-stage.is-flat { padding-right:260px; }
 /* Which version this is and what it starts from, under the project's name. */
 .lineage { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; margin:0; padding:0 20px 10px; color:var(--studio-muted); font-size:11px; }
 .lineage .text-action { font-size:11px; }
@@ -477,7 +476,6 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .viewer.is-canvas > .versions-panel { max-height:calc(100% - 268px); }
   .viewer.is-canvas:has(.viewer-note) > .versions-panel { top:100px; max-height:calc(100% - 311px); }
   .viewer.is-canvas .stage-readout { left:50%; }
-  .viewer.has-versions .preview-stage.is-flat { padding-right:clamp(14px,3%,40px); }
   .studio-inspector { grid-row:3; }
   .viewer { flex:auto; }
   .preview-stage { height:min(85vw,420px); flex:auto; }

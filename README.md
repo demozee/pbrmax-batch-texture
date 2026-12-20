@@ -111,7 +111,7 @@ COMFY_URL=http://127.0.0.1:8188
 - 左栏写明这一版从哪一版来，可以点回去；那一版删掉以后只剩说明，并注明已删除。项目列表里每一版是一张卡片，名称默认带「· 第 N 版」。
 - 在一版上点右键，可以「导出 ZIP」或「删除」。删除先在这一行里问一句，确认后才删，正在生成的版本不能删；删掉的版本和项目列表里删除的项目一样，移到数据目录的 `trash` 文件夹，不直接抹掉。删掉正开着的一版会切到剩下的最新一版。
 
-面板打开时模型会自动让到左边，不会挡住。面板可以收起，会记住选择；手机宽度下默认收起。
+面板悬浮在画布上层，打开或收起时模型和图片都停在原位，不会左右跳动；挡住想看的地方时把它收起即可。面板会记住开合的选择；手机宽度下默认收起。
 
 示例素材和案例原图来自 ambientCG，采用 CC0 1.0。 [Tiles 066](https://ambientcg.com/a/Tiles066) · [Fabric 030](https://ambientcg.com/a/Fabric030) · [Wood 051](https://ambientcg.com/a/Wood051) · [Roofing Tiles 012A](https://ambientcg.com/a/RoofingTiles012A) · [Metal 064](https://ambientcg.com/a/Metal064) · [许可](https://docs.ambientcg.com/license/)。案例的结果图是图像模型对这些原图的真实输出。案例页的材质球是同一批贴图用 `scripts/render-case-spheres.mjs` 离线渲染的图片，原图和结果用同样的光照渲染，表面的起伏由贴图的明暗推导，只用于展示。更换案例图后运行 `node scripts/render-case-spheres.mjs public/cases 名称=贴图路径` 重新渲染。
 
