@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Folders, Grid2X2,
-  House, Image as ImageIcon, Layers3, LoaderCircle, Package, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
+  House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
   Trash2, Upload, X,
 } from "lucide-react";
 import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense } from "./batchApi";
@@ -144,40 +144,6 @@ function TextureTile({ image, selected, onSelect }: {
       </span>
       <span>{image.label}</span>
     </button>
-  );
-}
-
-function Connection({ status, error }: { status?: ServiceStatus; error: string }) {
-  return (
-    <>
-      <div className={`connection ${status?.mode === "demo" ? "demo" : ""}`}
-        title={status?.mode === "demo" ? "演示任务由本地图像处理生成。" : undefined}>
-        <span aria-hidden="true" />
-        {error ? "服务断开" : status?.mode === "demo" ? "本地演示" : status ? status.imageConfigError ? "接口待配置" : "真实接口" : "正在连接"}
-      </div>
-      {error && <div className="batch-alert" role="alert">{error}</div>}
-    </>
-  );
-}
-
-function ChannelToggles({ textureMaps, hidden, visible, onToggle }: {
-  textureMaps: Partial<Record<MapId, string>>; hidden: MapId[]; visible: boolean; onToggle: (id: MapId) => void;
-}) {
-  if (!visible) return null;
-  return (
-    <section className="inspector-group">
-      <h3 className="field-label">3D 预览通道 <span>仅影响预览</span></h3>
-      {maps.map(({ id, label }) => {
-        const fallback = id === "height" && textureMaps.normal && !hidden.includes("normal");
-        const available = id === "basecolor" || Boolean(textureMaps[id]);
-        return <label className="channel-row" key={id}>
-          {label}{fallback && <small>关闭法线后使用</small>}
-          <input type="checkbox" role="switch" disabled={!available || Boolean(fallback)}
-            checked={available && !fallback && !hidden.includes(id)}
-            onChange={() => onToggle(id)} />
-        </label>;
-      })}
-    </section>
   );
 }
 
@@ -352,14 +318,16 @@ function ProjectCard({ project, onOpen, onRename, onDelete }: {
           </div>
           : <button type="button" className="project-summary" onClick={onOpen}>
             <strong title={project.name}>{project.name}</strong>
+            {/* What was asked, so a project is told from its neighbours; the time only while nothing has been typed. */}
             <span className="project-meta">
-              <span>{project.total} 张</span><span className="meta-dot" />
-              {project.outputMode && <><span>{outputLabel(project.outputMode)}</span><span className="meta-dot" /></>}
-              <span>{timeLabel(project.createdAt)}</span>
+              <span>{project.total} 张</span>
+              {project.outputMode && project.outputMode !== "pbr" && <><span className="meta-dot" /><span>{outputLabel(project.outputMode)}</span></>}
+              {!project.prompt && <><span className="meta-dot" /><span>{timeLabel(project.createdAt)}</span></>}
             </span>
+            {project.prompt && <span className="project-prompt">{project.prompt}</span>}
             <span className="project-meta">
-              <span className={`project-state ${project.started && project.active ? "active" : project.failed ? "failed" : ""}`}>{projectState(project)}</span>
-              {project.total > 1 && project.started && <span>· {project.completed}/{project.total} 已完成</span>}
+              {!projectBadge(project) && <span className="project-state">{projectState(project)}</span>}
+              {project.total > 1 && project.started && <span>{project.completed}/{project.total} 已完成</span>}
             </span>
           </button>}
       </div>
@@ -404,7 +372,6 @@ export default function BatchApp() {
   const [surface, setSurface] = useState<Surface>("auto");
   const [viewMode, setViewMode] = useState<ViewMode>("material");
   const [shape, setShape] = useState<PreviewShape>("cylinder");
-  const [hiddenMaps, setHiddenMaps] = useState<MapId[]>([]);
   const [repeat, setRepeat] = useState(1);
   const [reset, setReset] = useState(0);
   const [hinted, setHinted] = useState(false);
@@ -418,8 +385,6 @@ export default function BatchApp() {
   // Two asks the pipeline cannot deliver, recognised in the main box for the note under the variables.
   const metalAsked = /金属|铸铁|不锈钢|铁板|钢板|铝板|铜板|合金/.test(objectText);
   const reflectionAsked = /反射|倒影|映出/.test(objectText);
-  // A finish typed in the main box counts as chosen, so the note about leaving it out stays quiet.
-  const finishSaid = /哑光|缎面|光亮|光泽|抛光|高光|湿润|光洁/.test(objectText);
   const [outputMode, setOutputMode] = useState<OutputMode>("pbr");
   const [busy, setBusy] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -514,10 +479,6 @@ export default function BatchApp() {
     } }], { prompt: item.prompt, outputMode: item.outputMode, fields: null });
     // The new project is already open by now, so the replaced one must not close it on its way out.
     if (created && previous && previous !== created) await deleteProject(previous, false).catch(() => {});
-  }
-
-  function toggleMap(id: MapId) {
-    setHiddenMaps(prev => prev.includes(id) ? prev.filter(key => key !== id) : [...prev, id]);
   }
 
   async function action(label: string, work: () => Promise<void>) {
@@ -745,12 +706,7 @@ export default function BatchApp() {
             <span className="brand-mark"><Layers3 size={18} strokeWidth={2.1} /></span><strong>PBRMAX</strong>
           </button>
           <span className="path-divider" aria-hidden="true" />
-          <h1>{view === "home" ? "案例" : view === "create" ? "批量贴图" : "项目"}</h1>
-        </div>
-        <div className="studio-header-actions">
-          {view === "create" && open && open.completed > 0 && <a className="batch-button quiet archive-action" href={open.downloadUrl ?? batchApi.download()}>
-            <Package size={16} /> 下载项目 ZIP<span className="button-count">{open.completed}</span>
-          </a>}
+          <h1>{view === "home" ? "案例" : view === "create" ? "生成" : "项目"}</h1>
         </div>
       </header>
 
@@ -786,48 +742,49 @@ export default function BatchApp() {
                 onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) void importFiles(event.dataTransfer.files); }}>
                 <span className="drop-icon"><Upload size={17} /></span>
                 <strong>选择或拖入贴图 / ZIP</strong>
-                <span>拖入即新建项目 · 图片 ≤ 20 MB · ZIP ≤ 100 MB</span>
+                <span>拖入即新建项目</span>
               </button>
             </section>
 
             <section className="inspector-group">
               <div className="inspector-heading">
                 <h3><label htmlFor="batch-prompt">修改指令</label></h3>
-                <button type="button" className="text-action" disabled={started}
-                  onClick={() => { setObjectText(samplePrompt); setVars(noVars); }}>示例指令</button>
+                {!started && <button type="button" className="text-action"
+                  onClick={() => { setObjectText(samplePrompt); setVars(noVars); }}>示例指令</button>}
               </div>
               {/* Once the project has run, the box holds the sentence that was sent. */}
-              <textarea id="batch-prompt" className="batch-field" rows={started ? 4 : 3} maxLength={2000}
+              <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000}
                 value={started ? open?.prompt ?? "" : objectText} readOnly={started} onChange={event => setObjectText(event.target.value)}
                 placeholder="写这张贴图是什么、要改成什么。例如：混凝土方砖改成赤陶砖" />
               {!started && <>
                 <div className="prompt-vars" role="group" aria-label="可选的变量">
-                  <label className="var-row"><span>颜色</span>
-                    <input type="text" value={vars.color} maxLength={40} placeholder="不指定，如 深靛蓝" onChange={event => pick("color", event.target.value)} /></label>
-                  <label className="var-row"><span>光洁度</span>
-                    <select value={vars.finish} onChange={event => pick("finish", event.target.value as Finish)}>
-                      {finishOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-                  <label className="var-row"><span>磨损</span>
-                    <select value={vars.wear} onChange={event => pick("wear", event.target.value as Wear)}>
-                      {wearOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-                  <div className="var-row"><span>污渍附着</span>
+                  <div className="var-grid">
+                    <label className="var-field"><span>颜色</span>
+                      <input type="text" value={vars.color} maxLength={40} placeholder="不指定，如 深靛蓝" onChange={event => pick("color", event.target.value)} /></label>
+                    <label className="var-field"><span>光洁度</span>
+                      <select value={vars.finish} onChange={event => pick("finish", event.target.value as Finish)}>
+                        {finishOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                    <label className="var-field"><span>磨损</span>
+                      <select value={vars.wear} onChange={event => pick("wear", event.target.value as Wear)}>
+                        {wearOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                    <label className="var-field"><span>排布尺度</span>
+                      <select value={vars.layout} onChange={event => pick("layout", event.target.value as Layout)}>
+                        {layoutOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                    <label className="var-field"><span>风格</span>
+                      <select value={vars.style} onChange={event => pick("style", event.target.value as Style)}>
+                        {styleOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                  </div>
+                  <div className="var-field"><span>污渍附着</span>
                     <div className="var-chips">
                       {dirtOptions.map(option => <button key={option.id} type="button" className="var-chip" aria-pressed={vars.dirt.includes(option.id)}
                         onClick={() => pick("dirt", vars.dirt.includes(option.id) ? vars.dirt.filter(id => id !== option.id) : [...vars.dirt, option.id])}>
                         {option.label}</button>)}
                     </div></div>
-                  <label className="var-row"><span>排布尺度</span>
-                    <select value={vars.layout} onChange={event => pick("layout", event.target.value as Layout)}>
-                      {layoutOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
                   {vars.layout === "custom" && <input className="var-text" type="text" aria-label="排布和尺度怎么改" value={vars.layoutText} maxLength={120}
                     placeholder="例如：方砖改成两倍大，砖缝宽度不变" onChange={event => pick("layoutText", event.target.value)} />}
-                  <label className="var-row"><span>风格</span>
-                    <select value={vars.style} onChange={event => pick("style", event.target.value as Style)}>
-                      {styleOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
                 </div>
                 {/* Each note is a choice the pipeline was measured not to deliver as asked. */}
                 <ul className="var-notes">
-                  {!vars.finish && !finishSaid && <li>光洁度不选时，粗糙度按改图的观感推断：换材质时接近原图，做旧或加污渍后会偏哑。</li>}
                   {vars.wear === "add" && <li>加重的裂纹和缺角主要出现在颜色图里，法线里的起伏会偏弱。</li>}
                   {metalAsked && <li>现在的输出没有金属度贴图，金属的反光做不出来。</li>}
                   {reflectionAsked && <li>倒影会被画进贴图。只写光洁度，例如「高度光亮」。</li>}
@@ -837,33 +794,29 @@ export default function BatchApp() {
               </>}
             </section>
 
-            <section className="inspector-group">
+            {/* 整套 PBR is the one way, so it is not asked. The two that keep a package's own maps are a choice only
+                while there are such maps; a project that ran with one of them keeps saying which. */}
+            {reuseOffered && <section className="inspector-group">
               <h3 className="field-label" id="output-mode-label">输出方式</h3>
-              {/* 整套 PBR is the one way. The two that keep a package's own maps join only when there are such maps;
-                  a project that ran with 仅改图 before it was removed (2026-12-20) still says so. */}
-              {reuseOffered
-                ? <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
-                  <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
-                  <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started}
-                    onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
-                  <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started}
-                    onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
-                </div>
-                : <p className="output-fixed">{started ? outputLabel(open?.outputMode ?? null) : "整套 PBR"}</p>}
-              <p className="processing-route">
-                {started ? "项目已经开始处理，指令和输出方式不能再修改。"
-                  : outputMode === "hybrid" ? "底色和粗糙度由 Tatami 按改图重新生成，法线、高度、环境遮蔽沿用素材包原来的贴图。适合几何没变的修改，例如变湿、换色、清洁；画面结构变了的修改会被拒绝。"
-                  : outputMode === "reuse-maps" ? "沿用素材包里原来的法线、粗糙度等贴图，适合只改颜色，不需要 ComfyUI。画面结构变了的修改会被拒绝。"
-                  : "改图后由 Tatami 生成 5 个贴图通道。"}
-              </p>
-              {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
-            </section>
-            <ChannelToggles textureMaps={wornMaps} hidden={hiddenMaps} visible={viewMode === "material" && !library}
-              onToggle={toggleMap} />
+              <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
+                <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
+                <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started}
+                  onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
+                <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started}
+                  onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
+              </div>
+              {outputMode !== "pbr" && <p className="processing-route">
+                {outputMode === "hybrid"
+                  ? "底色和粗糙度重新生成，法线、高度、环境遮蔽沿用素材包原有的。适合变湿、换色、清洁这类几何不变的修改；画面结构变了的修改会被拒绝。"
+                  : "保留素材包原有的贴图，只换成改过的底色。适合只改颜色；画面结构变了的修改会被拒绝。"}
+              </p>}
+            </section>}
+            {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
           </div>
 
           <div className="inspector-footer">
-            <Connection status={status} error={serverError} />
+            {status?.mode === "demo" && <p className="action-note">演示模式：结果由本地模拟生成</p>}
+            {serverError && <div className="batch-alert" role="alert">{serverError}</div>}
             {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
             {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
             {busy && <p role="status" className="action-note">{busy}…</p>}
@@ -881,7 +834,7 @@ export default function BatchApp() {
               : <button type="button" className="batch-button primary" onClick={() => void start()}
                 disabled={!drafts.length || !prompt.trim() || !status || Boolean(status.imageConfigError) || Boolean(busy)}>
                 {busy === "正在启动" ? <LoaderCircle size={16} className="spinning" /> : <Play size={14} fill="currentColor" />}
-                开始批量处理{drafts.length > 0 ? `（${drafts.length}）` : ""}
+                生成 PBR 贴图{drafts.length > 0 ? `（${drafts.length}）` : ""}
               </button>}
           </div>
         </aside>}
@@ -890,7 +843,7 @@ export default function BatchApp() {
           {view === "home" ? (
             <section className="viewer cases-view" aria-label="案例">
               <div className="viewer-heading">
-                <div className="viewer-name"><h2>案例</h2><p>原图，一句修改指令，真实出图。点一个案例，带着它的原图和指令进入生成页。</p></div>
+
                 <button type="button" className="batch-button quiet" onClick={() => setPage("create")}><Plus size={15} /> 开始生成</button>
               </div>
               <div className="case-list">
@@ -899,9 +852,6 @@ export default function BatchApp() {
             </section>
           ) : view === "projects" ? (
             <section className="viewer projects-view" aria-label="项目列表">
-              <div className="viewer-heading">
-                <div className="viewer-name"><h2>项目</h2><p>每次导入贴图新建一个项目。可以重命名、删除，点开查看结果</p></div>
-              </div>
               {projects.length === 0 ? (
                 <div className="projects-empty">
                   <p>还没有项目。导入贴图后会自动新建一个。</p>
@@ -950,8 +900,8 @@ export default function BatchApp() {
                     {viewMode === "material" ? <>
                       <Suspense fallback={<div className="material-fallback"><LoaderCircle size={20} className="spinning" /></div>}>
                         <MaterialViewport
-                          key={label} color={materialColor} hideColor={hiddenMaps.includes("basecolor")} normal={hiddenMaps.includes("normal") ? undefined : wornMaps.normal}
-                          height={hiddenMaps.includes("height") ? undefined : wornMaps.height} roughness={hiddenMaps.includes("roughness") ? undefined : wornMaps.roughness} ao={hiddenMaps.includes("ao") ? undefined : wornMaps.ao}
+                          key={label} color={materialColor} hideColor={false} normal={wornMaps.normal}
+                          height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
                           shape={shape} repeat={repeat} reset={reset} label={label}
                         />
@@ -973,11 +923,12 @@ export default function BatchApp() {
                         removable={!started && projectTasks.length > 1} onSelect={() => showTask(task.id)} onRemove={() => void removeTask(task.id)} />)}
                     </div>}
                     <div className="dock-maps">
+                      {/* Only what exists: a map gets its thumbnail once it has been generated. */}
                       {(selected || !sample.maps) && <div className="dock-sources">
-                        {sources.map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
                       </div>}
                       {showMaps && <div className="dock-channels" aria-label="PBR 贴图">
-                        {channelImages.map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                        {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
                       </div>}
                     </div>
                     {viewMode === "material" && (
