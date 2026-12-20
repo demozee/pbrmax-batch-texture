@@ -131,6 +131,22 @@ function safeName(name) {
     .replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "texture";
 }
 
+// The instruction as the form held it: the main box and the variables chosen under it. It is kept with a project
+// that has not run, so the form reopens the way it was left. Only the known keys get through, as short strings.
+function briefFields(value) {
+  if (!value || typeof value !== "object") return null;
+  const vars = value.vars && typeof value.vars === "object" ? value.vars : {};
+  const word = (key, max) => (typeof vars[key] === "string" ? vars[key].slice(0, max) : "");
+  return {
+    text: typeof value.text === "string" ? value.text.slice(0, 2000) : "",
+    vars: {
+      color: word("color", 40), finish: word("finish", 20), wear: word("wear", 20),
+      dirt: Array.isArray(vars.dirt) ? vars.dirt.filter(id => typeof id === "string").slice(0, 12).map(id => id.slice(0, 20)) : [],
+      layout: word("layout", 20), layoutText: word("layoutText", 120), style: word("style", 20),
+    },
+  };
+}
+
 export function createBatchApi(env = process.env) {
   const demo = env.PBR_MODE === "demo";
   const dataDir = resolve(env.PBR_DATA_DIR || (demo ? "data/demo" : "data/live"));
@@ -175,7 +191,7 @@ export function createBatchApi(env = process.env) {
 
   // A project exists from the moment its first texture is imported; the instruction is filled in later.
   function newProject(fields = {}) {
-    const project = { id: randomUUID(), name: defaultName(Date.now()), prompt: "", outputMode: null, createdAt: Date.now(), ...fields };
+    const project = { id: randomUUID(), name: defaultName(Date.now()), prompt: "", outputMode: null, fields: null, createdAt: Date.now(), ...fields };
     projects.push(project);
     return project;
   }
@@ -300,6 +316,7 @@ export function createBatchApi(env = process.env) {
     const completed = count("completed");
     return {
       id: project.id, name: project.name, prompt: project.prompt, outputMode: project.outputMode,
+      fields: project.fields ?? null,
       createdAt: project.createdAt, total: own.length, completed, failed: count("failed"),
       drafts: count("draft"),
       // Started once any texture has left the draft state; the instruction is fixed from then on.
@@ -511,7 +528,7 @@ export function createBatchApi(env = process.env) {
             if (payload.name.trim().length > 60) throw new HttpError(400, "项目名称最多 60 个字");
             next.name = payload.name.trim();
           }
-          if (payload?.prompt !== undefined || payload?.outputMode !== undefined) {
+          if (payload?.prompt !== undefined || payload?.outputMode !== undefined || payload?.fields !== undefined) {
             if (own.some(task => task.status !== "draft")) throw new HttpError(409, "项目已经开始处理，指令不能再修改");
             if (payload.prompt !== undefined) {
               if (typeof payload.prompt !== "string" || payload.prompt.length > 2000) throw new HttpError(400, "修改指令最多 2000 字");
@@ -521,6 +538,7 @@ export function createBatchApi(env = process.env) {
               if (!["edit-only", "pbr", "reuse-maps", "hybrid"].includes(payload.outputMode)) throw new HttpError(400, "请选择有效的输出方式");
               next.outputMode = payload.outputMode;
             }
+            if (payload.fields !== undefined) next.fields = briefFields(payload.fields);
           }
           if (!Object.keys(next).length) throw new HttpError(400, "没有要修改的内容");
           Object.assign(project, next);

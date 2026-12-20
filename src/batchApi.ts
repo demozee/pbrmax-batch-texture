@@ -1,3 +1,5 @@
+import type { PromptForm } from "./promptForm";
+
 export type TaskStatus = "draft" | "queued" | "editing" | "generating" | "completed" | "failed";
 export type MapId = "basecolor" | "normal" | "height" | "roughness" | "ao";
 // pbr: Tatami generates every map; edit-only: the edited PNG alone; reuse-maps: the package's own maps;
@@ -47,6 +49,8 @@ export interface Project {
   failed: number;
   downloadUrl: string | null;
   covers: string[];
+  // How the instruction was typed in the form while the project had not run; null for one set whole.
+  fields: PromptForm | null;
 }
 
 // What 整套 PBR needs from ComfyUI; null in demo mode, where maps are generated locally.
@@ -100,7 +104,7 @@ export const batchApi = {
     return { tasks: [task], skipped: 0, issues: [] };
   },
   // The name can change at any time; the instruction and output mode only before the project runs.
-  updateProject: (id: string, fields: { name?: string; prompt?: string; outputMode?: OutputMode }) => call<Project>(`/projects/${id}`, {
+  updateProject: (id: string, fields: { name?: string; prompt?: string; outputMode?: OutputMode; fields?: PromptForm | null }) => call<Project>(`/projects/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(fields),

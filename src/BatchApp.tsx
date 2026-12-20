@@ -6,6 +6,10 @@ import {
 } from "lucide-react";
 import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense } from "./batchApi";
 import { cases, type Case } from "./cases";
+import {
+  composePrompt, dirtOptions, finishOptions, layoutOptions, noVars, readForm, styleOptions, wearOptions,
+  type Finish, type Layout, type PromptForm, type PromptVars, type Style, type Wear,
+} from "./promptForm";
 import type { PreviewShape } from "./components/MaterialViewport";
 import "./batch.css";
 
@@ -405,7 +409,17 @@ export default function BatchApp() {
   const [reset, setReset] = useState(0);
   const [hinted, setHinted] = useState(false);
   const [library, setLibrary] = useState(false);
-  const [prompt, setPrompt] = useState("");
+  // The instruction is typed in two parts: the main box and the variables under it. `prompt` is the sentence they make.
+  const [objectText, setObjectText] = useState("");
+  const [vars, setVars] = useState<PromptVars>(noVars);
+  const prompt = composePrompt(objectText, vars);
+  const form: PromptForm = { text: objectText, vars };
+  const pick = <K extends keyof PromptVars>(key: K, value: PromptVars[K]) => setVars(previous => ({ ...previous, [key]: value }));
+  // Two asks the pipeline cannot deliver, recognised in the main box for the note under the variables.
+  const metalAsked = /金属|铸铁|不锈钢|铁板|钢板|铝板|铜板|合金/.test(objectText);
+  const reflectionAsked = /反射|倒影|映出/.test(objectText);
+  // A finish typed in the main box counts as chosen, so the note about leaving it out stays quiet.
+  const finishSaid = /哑光|缎面|光亮|光泽|抛光|高光|湿润|光洁/.test(objectText);
   const [outputMode, setOutputMode] = useState<OutputMode>("pbr");
   const [busy, setBusy] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -497,7 +511,7 @@ export default function BatchApp() {
       const response = await fetch(item.source);
       if (!response.ok) throw new Error("案例原图无法读取");
       return new File([await response.blob()], item.filename, { type: "image/jpeg" });
-    } }], { prompt: item.prompt, outputMode: item.outputMode });
+    } }], { prompt: item.prompt, outputMode: item.outputMode, fields: null });
     // The new project is already open by now, so the replaced one must not close it on its way out.
     if (created && previous && previous !== created) await deleteProject(previous, false).catch(() => {});
   }
@@ -525,7 +539,7 @@ export default function BatchApp() {
   // One import founds one project: the first file creates it and the rest of the same import name it. The
   // instruction on the form travels with it, so a prompt typed before the file arrived is not lost.
   async function importEntries(entries: { label: string; source: string; license: SourceLicense; read: () => Promise<File> }[],
-    settings: { prompt: string; outputMode: OutputMode }) {
+    settings: { prompt: string; outputMode: OutputMode; fields: PromptForm | null }) {
     if (!entries.length) return "";
     let created = "";
     await action("正在导入", async () => {
@@ -567,7 +581,7 @@ export default function BatchApp() {
     // Source and licence are no longer asked for; the API still accepts them for scripted imports.
     return importEntries(Array.from(files ?? []).map(file => ({
       label: file.name, source: "", license: "", read: async () => file,
-    })), { prompt, outputMode });
+    })), { prompt, outputMode, fields: form });
   }
 
   function importSamples(items: Sample[]) {
@@ -580,7 +594,7 @@ export default function BatchApp() {
         if (!response.ok) throw new Error("示例文件无法读取");
         return new File([await response.blob()], item.filename, { type: "image/jpeg" });
       },
-    })), { prompt, outputMode });
+    })), { prompt, outputMode, fields: form });
     // The library is reached from the inspector link and has no tab of its own, so it closes once the samples are in.
     setLibrary(false);
   }
@@ -613,22 +627,25 @@ export default function BatchApp() {
   // The instruction on the form belongs to the open project: it is loaded when a project is opened…
   useEffect(() => {
     if (!open) return;
-    setPrompt(open.prompt);
+    const saved = readForm(open.fields, open.prompt);
+    setObjectText(saved.text);
+    setVars(saved.vars);
     if (open.outputMode) setOutputMode(open.outputMode);
   }, [open?.id]);
   // …and saved as it is typed, so it is still there when the project is reopened. A project that has not chosen
   // an output mode yet counts as agreeing with the form: merely looking at it must not write to it.
+  const savedForm = JSON.stringify(readForm(open?.fields, open?.prompt ?? ""));
   useEffect(() => {
     if (!open || open.started) return;
-    if (open.prompt === prompt && (open.outputMode === null || open.outputMode === outputMode)) return;
+    if (open.prompt === prompt && (open.outputMode === null || open.outputMode === outputMode) && savedForm === JSON.stringify(form)) return;
     const timer = setTimeout(() => {
       if (starting.current) return;
-      batchApi.updateProject(open.id, { prompt, outputMode })
+      batchApi.updateProject(open.id, { prompt, outputMode, fields: form })
         .then(project => setProjects(previous => previous.map(item => item.id === project.id ? project : item)))
         .catch(() => {});
     }, 500);
     return () => clearTimeout(timer);
-  }, [open?.id, open?.started, open?.prompt, open?.outputMode, prompt, outputMode]);
+  }, [open?.id, open?.started, open?.prompt, open?.outputMode, savedForm, prompt, objectText, vars, outputMode]);
   // The canvas shows a texture of the open project; with no project open it shows the library sample.
   const selected = jobs.find(task => task.id === selectedId && task.projectId === openId);
   const textureMaps = selected ? selected.maps : sample.maps ?? emptyMaps;
@@ -772,10 +789,48 @@ export default function BatchApp() {
             <section className="inspector-group">
               <div className="inspector-heading">
                 <h3><label htmlFor="batch-prompt">修改指令</label></h3>
-                <button type="button" className="text-action" disabled={started} onClick={() => setPrompt(samplePrompt)}>示例指令</button>
+                <button type="button" className="text-action" disabled={started}
+                  onClick={() => { setObjectText(samplePrompt); setVars(noVars); }}>示例指令</button>
               </div>
-              <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000} value={prompt} readOnly={started}
-                onChange={event => setPrompt(event.target.value)} placeholder="例如，将陶砖改为哑光冷灰色，保留砖缝位置、边缘磨损和纹理比例。" />
+              {/* Once the project has run, the box holds the sentence that was sent. */}
+              <textarea id="batch-prompt" className="batch-field" rows={started ? 4 : 3} maxLength={2000}
+                value={started ? open?.prompt ?? "" : objectText} readOnly={started} onChange={event => setObjectText(event.target.value)}
+                placeholder="写这张贴图是什么、要改成什么。例如：混凝土方砖改成赤陶砖" />
+              {!started && <>
+                <div className="prompt-vars" role="group" aria-label="可选的变量">
+                  <label className="var-row"><span>颜色</span>
+                    <input type="text" value={vars.color} maxLength={40} placeholder="不指定，如 深靛蓝" onChange={event => pick("color", event.target.value)} /></label>
+                  <label className="var-row"><span>光洁度</span>
+                    <select value={vars.finish} onChange={event => pick("finish", event.target.value as Finish)}>
+                      {finishOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                  <label className="var-row"><span>磨损</span>
+                    <select value={vars.wear} onChange={event => pick("wear", event.target.value as Wear)}>
+                      {wearOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                  <div className="var-row"><span>污渍附着</span>
+                    <div className="var-chips">
+                      {dirtOptions.map(option => <button key={option.id} type="button" className="var-chip" aria-pressed={vars.dirt.includes(option.id)}
+                        onClick={() => pick("dirt", vars.dirt.includes(option.id) ? vars.dirt.filter(id => id !== option.id) : [...vars.dirt, option.id])}>
+                        {option.label}</button>)}
+                    </div></div>
+                  <label className="var-row"><span>排布尺度</span>
+                    <select value={vars.layout} onChange={event => pick("layout", event.target.value as Layout)}>
+                      {layoutOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                  {vars.layout === "custom" && <input className="var-text" type="text" aria-label="排布和尺度怎么改" value={vars.layoutText} maxLength={120}
+                    placeholder="例如：方砖改成两倍大，砖缝宽度不变" onChange={event => pick("layoutText", event.target.value)} />}
+                  <label className="var-row"><span>风格</span>
+                    <select value={vars.style} onChange={event => pick("style", event.target.value as Style)}>
+                      {styleOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                </div>
+                {/* Each note is a choice the pipeline was measured not to deliver as asked. */}
+                <ul className="var-notes">
+                  {!vars.finish && !finishSaid && <li>光洁度不选时，粗糙度按改图的观感推断：换材质时接近原图，做旧或加污渍后会偏哑。</li>}
+                  {vars.wear === "add" && <li>加重的裂纹和缺角主要出现在颜色图里，法线里的起伏会偏弱。</li>}
+                  {metalAsked && <li>现在的输出没有金属度贴图，金属的反光做不出来。</li>}
+                  {reflectionAsked && <li>倒影会被画进贴图。只写光洁度，例如「高度光亮」。</li>}
+                  {vars.style && outputMode !== "edit-only" && <li>风格只改颜色图，贴图通道仍按写实材质推断。只要图片时选「仅改图」。</li>}
+                </ul>
+                {prompt !== objectText.trim() && <p className="prompt-result"><span>发送的指令</span>{prompt}</p>}
+              </>}
             </section>
 
             <section className="inspector-group">
