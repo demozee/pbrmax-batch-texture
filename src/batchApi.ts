@@ -2,6 +2,8 @@ import type { PromptForm } from "./promptForm";
 
 export type TaskStatus = "draft" | "queued" | "editing" | "generating" | "completed" | "failed";
 export type MapId = "basecolor" | "normal" | "height" | "roughness" | "ao";
+// The files of a finished texture that can be taken out and sent back one by one.
+export type TextureFile = "edited" | MapId;
 // pbr: Tatami generates every map; reuse-maps: the package's own maps; hybrid: Tatami regenerates basecolor and
 // roughness, the package's other maps are kept. edit-only (the edited PNG alone) is no longer offered in the
 // workbench since 2026-12-20; the API still knows it for projects that ran with it.
@@ -31,6 +33,8 @@ export interface BatchTask {
   originalUrl: string;
   editedUrl: string | null;
   maps: Partial<Record<MapId, string>>;
+  // The files the user sent back in place of what the run produced: "edited" and/or map ids.
+  replaced?: string[];
 }
 
 // A project exists from the moment its first texture is imported; its instruction is filled in before it runs once.
@@ -118,6 +122,18 @@ export const batchApi = {
     body: JSON.stringify({ ids, prompt, outputMode }),
   }),
   retry: (id: string) => call<BatchTask>(`/tasks/${id}/retry`, { method: "POST" }),
+  // One file of a finished texture on its own; the server names the download.
+  mapFile: (id: string, name: TextureFile) => `/batch-api/tasks/${id}/file/${name}`,
+  // A file fixed elsewhere takes the place of the generated one in every view and in the ZIP. The generated
+  // file is kept, so restoreMap brings it back.
+  async replaceMap(id: string, name: TextureFile, file: File): Promise<BatchTask> {
+    return call<BatchTask>(`/tasks/${id}/file/${name}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream", "X-PBR-Filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+  },
+  restoreMap: (id: string, name: TextureFile) => call<BatchTask>(`/tasks/${id}/file/${name}`, { method: "DELETE" }),
   // The server refuses anything that has already been started.
   remove: (id: string) => call<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   download: (id?: string) => id ? `/batch-api/tasks/${id}/download` : "/batch-api/download",

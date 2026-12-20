@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
 import JSZip from "jszip";
@@ -295,18 +295,63 @@ export function createBatchApi(env = process.env) {
     return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
   }
 
-  function publicTask({ promptId, format, sourceMaps, ...task }) {
-    const base = `/batch-api/tasks/${task.id}`;
+  // A finished texture's files can be replaced one by one from the workbench: a map is taken out, fixed elsewhere
+  // and sent back. What the run produced stays on disk as it was; the replacement is kept beside it as
+  // <name>.custom.png, and the views and the ZIP take the replacement while it exists.
+  // Whether a name has a file to take or replace, on the same terms the workbench shows its thumbnail.
+  function hasFile(task, name) {
+    return name === "edited" ? Boolean(task.hasEdited)
+      : task.status === "completed" && task.outputMode !== "edit-only" && existsSync(taskPath(task, `${name}.png`));
+  }
+  function imageFile(task, name) {
+    const custom = task.custom?.[name];
+    const format = name === "original" ? task.format : "png";
+    return { file: taskPath(task, custom ? custom.file : `${name}.${format}`), format: custom ? "png" : format };
+  }
+  // The replacement carries its moment in the URL, so a browser that cached the generated file asks again.
+  function imageUrl(task, name, custom = task.custom?.[name]) {
+    return `/batch-api/tasks/${task.id}/image/${name}${custom ? `?v=${custom.at}` : ""}`;
+  }
+  // A replacement is stored as PNG whatever it arrived as, so the ZIP keeps its file names. A PNG is kept byte
+  // for byte: converting it would cut a 16-bit height map down to 8 bits.
+  async function replaceFile(res, task, name, image, filename) {
+    const info = await sharp(image, { limitInputPixels: 50_000_000 }).metadata().catch(() => null);
+    if (!info || !Object.hasOwn(types, info.format) || (info.pages ?? 1) > 1) {
+      throw new HttpError(415, "请选择有效的 PNG、JPG 或 WebP 静态图片");
+    }
+    if (!info.width || !info.height || info.width * info.height > 50_000_000) {
+      throw new HttpError(413, "图片像素总数超出 5000 万上限");
+    }
+    const file = `${name}.custom.png`;
+    let png;
+    try {
+      png = info.format === "png" ? image : await sharp(image).png().toBuffer();
+      // Read to the last pixel once, so a file that is cut short is refused here instead of shown broken.
+      await sharp(png, { limitInputPixels: 50_000_000 }).resize(1, 1).raw().toBuffer();
+    } catch {
+      throw new HttpError(415, "这张图片读不出来，请重新导出后再上传");
+    }
+    writeFileSync(taskPath(task, file), png);
+    update(task, { custom: { ...(task.custom ?? {}), [name]: { file, from: safeName(filename), at: Date.now() } } });
+    return json(res, 200, publicTask(task));
+  }
+
+  // custom is left out of what the client gets, besides the list of names under `replaced`; it still decides
+  // the address of each file.
+  function publicTask({ promptId, format, sourceMaps, custom, ...task }) {
+    const url = name => imageUrl(task, name, custom?.[name]);
     return {
       ...task,
       // The client only needs to know which maps the package came with, not the files they were kept in.
       sourceMaps: Object.keys(sourceMaps ?? {}),
-      originalUrl: `${base}/image/original`,
-      editedUrl: task.hasEdited ? `${base}/image/edited` : null,
+      originalUrl: url("original"),
+      editedUrl: task.hasEdited ? url("edited") : null,
       // 沿用原贴图 offers the maps the package actually had, so a missing one is not advertised.
       maps: task.status === "completed" && task.outputMode !== "edit-only"
         ? Object.fromEntries(mapIds.filter(map => task.outputMode === "pbr" || existsSync(taskPath(task, `${map}.png`)))
-          .map(map => [map, `${base}/image/${map}`])) : {},
+          .map(map => [map, url(map)])) : {},
+      // The files the user sent back in place of what the run produced.
+      replaced: Object.keys(custom ?? {}),
     };
   }
 
@@ -323,8 +368,7 @@ export function createBatchApi(env = process.env) {
       started: own.some(task => task.status !== "draft"),
       active: own.filter(task => runningStates.includes(task.status)).length,
       downloadUrl: completed ? `/batch-api/projects/${project.id}/download` : null,
-      covers: own.slice(0, 4).map(task => task.hasEdited
-        ? `/batch-api/tasks/${task.id}/image/edited` : `/batch-api/tasks/${task.id}/image/original`),
+      covers: own.slice(0, 4).map(task => imageUrl(task, task.hasEdited ? "edited" : "original")),
     };
   }
 
@@ -439,8 +483,8 @@ export function createBatchApi(env = process.env) {
       const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
         .filter(map => existsSync(taskPath(task, `${map}.png`)));
       const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
-      folder.file("edited.png", createReadStream(taskPath(task, "edited.png")));
-      for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(taskPath(task, `${map}.png`)));
+      folder.file("edited.png", createReadStream(imageFile(task, "edited").file));
+      for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(imageFile(task, map).file));
       folder.file("material.json", JSON.stringify({
         sourceFile: task.name,
         sourceUrl: task.sourceUrl || null,
@@ -465,6 +509,8 @@ export function createBatchApi(env = process.env) {
           verticalStretch: Number(task.alignment.stretch.toFixed(5)),
           structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
         maps: outputMaps,
+        // The files the user sent back in place of what the run produced: edited.png and/or maps.
+        ...(Object.keys(task.custom ?? {}).length ? { replacedFiles: Object.keys(task.custom) } : {}),
       }, null, 2));
     }
     const entry = jobs.length === 1 ? `pbrmax-${jobs[0].id.slice(0, 8)}` : prefix;
@@ -481,7 +527,7 @@ export function createBatchApi(env = process.env) {
 
     try {
       const method = req.method;
-      if (["POST", "PATCH", "DELETE"].includes(method) && req.headers["sec-fetch-site"] === "cross-site") {
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && req.headers["sec-fetch-site"] === "cross-site") {
         throw new HttpError(403, "请从本地工作台提交任务");
       }
       if (method === "GET" && pathname === "/batch-api/status") {
@@ -644,7 +690,7 @@ export function createBatchApi(env = process.env) {
         return json(res, 200, { ok: true });
       }
 
-      const route = /^\/batch-api\/tasks\/([\da-f-]{36})\/(retry|download|image\/(?:original|edited|basecolor|normal|height|roughness|ao))$/.exec(pathname);
+      const route = /^\/batch-api\/tasks\/([\da-f-]{36})\/(retry|download|image\/(?:original|edited|basecolor|normal|height|roughness|ao)|file\/(?:edited|basecolor|normal|height|roughness|ao))$/.exec(pathname);
       const task = route && tasks.find(item => item.id === route[1]);
       if (!task) throw new HttpError(404, "任务不存在");
 
@@ -659,14 +705,50 @@ export function createBatchApi(env = process.env) {
       if (method === "GET" && route[2] === "download") {
         return await download(res, task.status === "completed" ? [task] : []);
       }
+      // One file of a finished texture: taken out on its own, replaced by one the user fixed elsewhere, or put
+      // back to what the run produced.
+      if (route[2].startsWith("file/")) {
+        const name = route[2].slice(5);
+        if (!hasFile(task, name)) throw new HttpError(404, "这张贴图还没有生成");
+        if (method === "GET") {
+          const { file, format } = imageFile(task, name);
+          if (!existsSync(file)) throw new HttpError(404, "文件不存在");
+          // An ASCII name first for clients that ignore the encoded form, then the name as it is.
+          const fileName = `${safeName(task.name)}_${name}.${format}`;
+          res.writeHead(200, {
+            "Content-Type": types[format], "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+            "Content-Disposition": `attachment; filename="${fileName.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          });
+          const stream = createReadStream(file);
+          stream.on("error", error => res.destroy(error));
+          res.on("close", () => stream.destroy());
+          return stream.pipe(res);
+        }
+        // A texture can be changed by hand only once nothing will overwrite it any more.
+        if (task.status !== "completed") throw new HttpError(409, "生成完成后才能替换或恢复");
+        if (method === "PUT") {
+          const sent = String(req.headers["x-pbr-filename"] ?? "");
+          let filename = sent;
+          try { filename = decodeURIComponent(sent); } catch { /* a name that is not encoded is kept as it came */ }
+          return await replaceFile(res, task, name, await readBody(req, maxImageBytes), filename);
+        }
+        if (method === "DELETE") {
+          const custom = task.custom?.[name];
+          if (!custom) throw new HttpError(404, "这张贴图没有被替换过");
+          if (existsSync(taskPath(task, custom.file))) unlinkSync(taskPath(task, custom.file));
+          const rest = { ...(task.custom ?? {}) };
+          delete rest[name];
+          update(task, { custom: rest });
+          return json(res, 200, publicTask(task));
+        }
+      }
       if (method === "GET" && route[2].startsWith("image/")) {
         const name = route[2].slice(6);
         if (name !== "original" && (name === "edited" ? !task.hasEdited
           : task.status !== "completed" || task.outputMode === "edit-only")) {
           throw new HttpError(404, "贴图还未生成");
         }
-        const format = name === "original" ? task.format : "png";
-        const file = taskPath(task, `${name}.${format}`);
+        const { file, format } = imageFile(task, name);
         if (!existsSync(file)) throw new HttpError(404, "文件不存在");
         res.writeHead(200, { "Content-Type": types[format], "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" });
         const stream = createReadStream(file);

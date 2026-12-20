@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Folders, Grid2X2,
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
   Trash2, Upload, X,
 } from "lucide-react";
-import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense } from "./batchApi";
+import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
 import { cases, type Case } from "./cases";
 import {
   composePrompt, dirtOptions, finishOptions, layoutOptions, noVars, readForm, styleOptions, wearOptions,
@@ -64,6 +64,8 @@ const samplePrompt = "将材质改为哑光中性冷灰色，保留原有纹理�
 // A project holding only these was opened by a click on 示例材质 or a case, not by the user's own files.
 const builtInSources = new Set([...samples, ...cases].map(item => item.source));
 const emptyMaps: Partial<Record<MapId, string>> = {};
+// How a file is named in what the workbench says about it.
+const fileLabels: Record<TextureFile, string> = { edited: "改图结果", ...Object.fromEntries(maps.map(map => [map.id, map.label])) as Record<MapId, string> };
 type Surface = "auto" | "original" | "edited" | MapId;
 type ViewMode = "material" | "single" | "tiled";
 type ImageView = { id: Exclude<Surface, "auto">; label: string; url?: string | null };
@@ -133,17 +135,35 @@ function Preview({ url, label, tiled }: { url: string; label: string; tiled: boo
   );
 }
 
-function TextureTile({ image, selected, onSelect }: {
-  image: ImageView; selected: boolean; onSelect: () => void;
+// One image of the toolbar. The thumbnail picks what is shown; the files of a finished texture can also be taken
+// out one by one and sent back after a fix. Those two wait over the thumbnail until the tile is in use, and a
+// replaced one says so on the thumbnail itself, where the mark is the way back to what the run produced.
+type MapTool = { label: string; title: string; icon: ReactNode; run: () => void };
+function TextureTile({ image, selected, onSelect, replaced, busy, onDownload, onReplace, onRestore }: {
+  image: ImageView; selected: boolean; onSelect: () => void; replaced?: boolean; busy?: boolean;
+  onDownload?: () => void; onReplace?: () => void; onRestore?: () => void;
 }) {
+  const tools: MapTool[] = [];
+  if (onDownload) tools.push({ label: `下载${image.label}`, title: "只下载这一张", icon: <ArrowDownToLine size={12} />, run: onDownload });
+  if (onReplace) tools.push({ label: `替换${image.label}`, title: "上传在本地改过的这一张", icon: <Upload size={12} />, run: onReplace });
   return (
-    <button type="button" className="batch-map" disabled={!image.url} onClick={onSelect}
-      aria-pressed={selected} aria-label={`预览${image.label}`}>
-      <span className="batch-map-image">
-        {image.url ? <img src={image.url} alt="" loading="lazy" /> : <ScanLine size={18} strokeWidth={1.35} />}
-      </span>
-      <span>{image.label}</span>
-    </button>
+    <div className={selected ? "batch-map is-selected" : "batch-map"}>
+      <button type="button" className="batch-map-pick" disabled={!image.url} onClick={onSelect}
+        aria-pressed={selected} aria-label={`预览${image.label}`}>
+        <span className="batch-map-image">
+          {image.url ? <img src={image.url} alt="" loading="lazy" /> : <ScanLine size={18} strokeWidth={1.35} />}
+        </span>
+        <span>{image.label}</span>
+      </button>
+      {replaced && onRestore && <button type="button" className="batch-map-mark" disabled={busy} onClick={onRestore}
+        aria-label={`恢复生成的${image.label}`} title="已替换成你上传的文件，点这里恢复成生成的结果">
+        <RotateCcw size={10} strokeWidth={2.2} />已替换
+      </button>}
+      {tools.length > 0 && <span className="batch-map-tools">
+        {tools.map(tool => <button key={tool.label} type="button" className="map-tool" aria-label={tool.label} title={tool.title}
+          disabled={busy} onClick={tool.run}>{tool.icon}</button>)}
+      </span>}
+    </div>
   );
 }
 
@@ -392,6 +412,9 @@ export default function BatchApp() {
   const setNotice = (text: string) => setNote(text ? { text } : "");
   const [errors, setErrors] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The picker for a file that replaces a texture's map, and the map the picked file is for.
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const replaceTarget = useRef<TextureFile | null>(null);
   const inFlight = useRef(false);
   const pollGeneration = useRef(0);
   // Set while 开始 is being sent, so the instruction is not saved to a project that is already running.
@@ -440,6 +463,43 @@ export default function BatchApp() {
     setJobs(previous => previous.some(item => item.id === task.id)
       ? previous.map(item => item.id === task.id ? task : item)
       : [...previous, task]);
+  }
+
+  // Every file of a finished texture can be taken out on its own and sent back after a fix; the source cannot.
+  // A replacement shows in every view and in the ZIP at once, and the generated file stays for a way back.
+  function downloadFile(name: TextureFile) {
+    if (!selected) return;
+    const link = document.createElement("a");
+    link.href = batchApi.mapFile(selected.id, name);
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function askReplace(name: TextureFile) {
+    replaceTarget.current = name;
+    replaceInput.current?.click();
+  }
+
+  async function replacePicked(file: File | undefined) {
+    const name = replaceTarget.current;
+    replaceTarget.current = null;
+    if (!file || !name || !selected) return;
+    await action("正在替换", async () => {
+      record(await batchApi.replaceMap(selected.id, name, file));
+      setProjects(await batchApi.projects());
+      setNotice(`已替换「${fileLabels[name]}」，预览和下载的 ZIP 都用新的这张`);
+    });
+  }
+
+  async function restoreFile(name: TextureFile) {
+    if (!selected) return;
+    await action("正在恢复", async () => {
+      record(await batchApi.restoreMap(selected.id, name));
+      setProjects(await batchApi.projects());
+      setNotice(`「${fileLabels[name]}」已恢复成生成的结果`);
+    });
   }
 
   function showTask(id: string) {
@@ -635,6 +695,15 @@ export default function BatchApp() {
     : shown === "edited" ? edited ?? original
     : soloMap ?? wornMaps.basecolor ?? edited ?? original;
   const showMaps = selected?.outputMode !== "edit-only" && (Boolean(selected) || Boolean(sample.maps));
+  // What one thumbnail offers beyond picking it: the files of a finished texture, never the source.
+  const doneTask = selected?.status === "completed" ? selected : null;
+  function fileActions(id: ImageView["id"]) {
+    if (!doneTask || id === "original") return {};
+    return {
+      replaced: doneTask.replaced?.includes(id), busy: Boolean(busy),
+      onDownload: () => downloadFile(id), onReplace: () => askReplace(id), onRestore: () => void restoreFile(id),
+    };
+  }
 
   // A thumbnail says what is shown: what the model wears in the 3D view, or which image the flat views show. It
   // never changes the view; the tabs above do that (2026-12-20 按用户要求改，原来点数据图会切到单张).
@@ -716,6 +785,8 @@ export default function BatchApp() {
 
       <input hidden ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/webp,.zip,application/zip"
         onChange={event => { void importFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
+      <input hidden ref={replaceInput} type="file" accept="image/png,image/jpeg,image/webp"
+        onChange={event => { void replacePicked(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
 
       <main className={`studio-grid ${view === "home" || view === "projects" ? "is-wide" : ""}`}>
         <nav className="studio-rail" aria-label="工作区导航">
@@ -929,10 +1000,10 @@ export default function BatchApp() {
                     <div className="dock-maps">
                       {/* Only what exists: a map gets its thumbnail once it has been generated. */}
                       {(selected || !sample.maps) && <div className="dock-sources">
-                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} />)}
                       </div>}
                       {showMaps && <div className="dock-channels" aria-label="PBR 贴图">
-                        {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} />)}
+                        {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} />)}
                       </div>}
                     </div>
                     {viewMode === "material" && (

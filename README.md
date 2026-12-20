@@ -92,6 +92,15 @@ COMFY_URL=http://127.0.0.1:8188
 - 修改指令应用于这个项目里的全部贴图。真实模式先请求图像 API 返回方形纹理（固定 2048×2048，非方图输入会被补全成方图而不是拉伸），再由 Tatami 运行生成贴图通道。平铺预览用于检查接缝，需要修边的输入可在编辑后重新导入。要使用 Nano Banana Pro，将 `GEMINI_MODEL` 设为供应商目录中对应的模型 ID，Google 官方 ID 为 `gemini-3-pro-image`。 [Nano Banana Pro 模型说明](https://aistudio.google.com/docs/models/gemini-3-pro-image)
 - PBR 任务的 ZIP 包含 `edited.png`、`basecolor.png`、`normal.png`、`height.png`、`roughness.png`、`ao.png` 和 `material.json`。沿用原贴图任务输出对回原尺寸的 `edited.png`、`basecolor.png` 和素材包原有的贴图通道（转成 PNG）。混合 PBR 任务输出对回原尺寸的 `edited.png`、素材包原有的贴图通道和重新生成的 `basecolor.png`、`roughness.png`，`material.json` 的 `mapGenerator` 为 `Comfy Tatami + source-package`，`generatedMaps` 和 `reusedMaps` 分别列出两部分。三种输出都支持按贴图或按项目下载。
 
+## 单独下载和替换贴图
+
+生成完成后，底部工具条上的「改图结果」和五个通道，每一张都能单独处理。鼠标停在缩略图上，左上角出现「下载」和「替换」两个按钮。
+
+- 下载得到的就是生成的那一个文件，文件名是「贴图名_通道」。
+- 在本地修好一张（比如擦掉高度图上的接缝、把粗糙度调匀）后点「替换」传回来，预览、项目封面和下载的 ZIP 都改用这张。缩略图上会标「已替换」，点这个标记就恢复成生成的结果。
+- PNG 按原样保存，16 位的高度图不会降成 8 位；JPG 和 WebP 会转成 PNG。单张上限 20 MB 和 5000 万像素。原始贴图只用于生成，不能替换。
+- 替换过的文件列在 `material.json` 的 `replacedFiles` 里。
+
 示例素材和案例原图来自 ambientCG，采用 CC0 1.0。 [Tiles 066](https://ambientcg.com/a/Tiles066) · [Fabric 030](https://ambientcg.com/a/Fabric030) · [Wood 051](https://ambientcg.com/a/Wood051) · [Roofing Tiles 012A](https://ambientcg.com/a/RoofingTiles012A) · [Metal 064](https://ambientcg.com/a/Metal064) · [许可](https://docs.ambientcg.com/license/)。案例的结果图是图像模型对这些原图的真实输出。案例页的材质球是同一批贴图用 `scripts/render-case-spheres.mjs` 离线渲染的图片，原图和结果用同样的光照渲染，表面的起伏由贴图的明暗推导，只用于展示。更换案例图后运行 `node scripts/render-case-spheres.mjs public/cases 名称=贴图路径` 重新渲染。
 
 工作流与服务文档。 [Comfy Tatami 官方模板](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_tatami_i2mat.json) · [模型权重及许可](https://huggingface.co/Comfy-Org/Comfy-Tatami) · [Gemini 图像编辑](https://aistudio.google.com/docs/image-generation#gemini-image-editing)
