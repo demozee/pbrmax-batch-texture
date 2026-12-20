@@ -100,12 +100,13 @@ function shade(texture, x, y) {
     tangent[2] * nx + bitangent[2] * ny + normal[2],
   ];
   const length = Math.hypot(...n); n = n.map(c => c / length);
-  // Soft key light with a little wrap, a dim cool fill, a rim and a small highlight.
-  const diffuse = Math.max(0, (dot(n, KEY) + 0.25) / 1.25) * 1.08 + Math.max(0, dot(n, FILL)) * 0.3 + 0.22;
+  // Soft key light with a little wrap, a dim fill and a small highlight. The ambient light fades towards the
+  // silhouette, as it does on a ball standing in open space, so the edge settles instead of glowing: a pale rim
+  // added there once read as a white ring around every ball.
+  const diffuse = Math.max(0, (dot(n, KEY) + 0.25) / 1.25) * 1.08 + Math.max(0, dot(n, FILL)) * 0.3 + 0.22 * (0.4 + 0.6 * Math.sqrt(z));
   const half = unit([KEY[0], KEY[1], KEY[2] + 1]);
   const specular = Math.pow(Math.max(0, dot(n, half)), 60) * 0.08;
-  const rim = Math.pow(1 - z, 3.2) * 0.26;
-  return [0, 1, 2].map(channel => (sample(texture, du, dv, channel) * (1 - cap) + sampleLow(texture, du, dv, channel) * cap) * diffuse * 1.28 + specular + rim * (0.9 + channel * 0.05));
+  return [0, 1, 2].map(channel => (sample(texture, du, dv, channel) * (1 - cap) + sampleLow(texture, du, dv, channel) * cap) * diffuse * 1.28 + specular);
 }
 
 mkdirSync(outDir, { recursive: true });

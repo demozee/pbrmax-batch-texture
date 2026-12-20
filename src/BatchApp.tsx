@@ -286,26 +286,16 @@ function setupPrompt(comfy: ComfySetup) {
   ].join("\n");
 }
 
-// One case as a small stage: the material as it came in, the instruction that was typed, and what came out.
+// One case as a pair of large material spheres — the texture as it came in and what the typed instruction made of
+// it — with the instruction underneath. Nothing frames or connects them. The whole case is a button that opens a
+// project started from its source texture.
 function CaseStage({ item, disabled, onPick }: { item: Case; disabled: boolean; onPick: () => void }) {
   return (
-    <button type="button" className="case-stage" onClick={onPick} disabled={disabled} aria-label={`照这个案例生成：${item.title}`}>
-      <span className="case-floor" aria-hidden="true" />
-      <span className="stage-orb">
-        <img src={item.before} alt={`${item.title} 原图`} width={800} height={800} />
-        <span className="stage-caption">原图</span>
-      </span>
-      <span className="stage-flow" aria-hidden="true"><ArrowRight size={15} /></span>
-      <span className="stage-middle">
-        <span className="stage-title">{item.title}</span>
-        <span className="stage-tags">{item.tags.map(tag => <em key={tag}>{tag}</em>)}</span>
-        <span className="stage-bubble"><Sparkles size={15} aria-hidden="true" /><span>{item.prompt}</span></span>
-        <span className="stage-cta">用这个例试试 <ArrowRight size={13} aria-hidden="true" /></span>
-      </span>
-      <span className="stage-orb is-after">
-        <img src={item.after} alt={`${item.title} 结果`} width={800} height={800} loading="lazy" />
-        <span className="stage-caption">结果</span>
-      </span>
+    <button type="button" className="case-pick" onClick={onPick} disabled={disabled} aria-label={`用这个案例生成：${item.prompt}`}>
+      <span className="case-ball"><img src={item.before} alt={`${item.title} 原图`} width={800} height={800} draggable={false} /></span>
+      <span className="case-turn" aria-hidden="true"><ArrowRight size={16} /></span>
+      <span className="case-ball"><img src={item.after} alt={`${item.title} 结果`} width={800} height={800} loading="lazy" draggable={false} /></span>
+      <span className="case-prompt"><Sparkles size={15} aria-hidden="true" /><span>{item.prompt}</span></span>
     </button>
   );
 }
@@ -1369,15 +1359,20 @@ export default function BatchApp() {
           </div>
         </aside>}
 
-        <div className={`studio-workspace ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
+        <div className={`studio-workspace ${view === "home" ? "is-home" : ""} ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
           {view === "home" ? (
             <section className="viewer cases-view" aria-label="案例">
               <div className="viewer-heading">
-
                 <button type="button" className="batch-button quiet" onClick={() => setPage("create")}><Plus size={15} /> 开始生成</button>
               </div>
               <div className="case-list">
-                {cases.map(item => <CaseStage key={item.id} item={item} disabled={Boolean(busy)} onPick={() => void applyCase(item)} />)}
+                <div className="cases">
+                  {cases.map((item, index) => (
+                    <div className="case-item" key={item.id} style={{ "--order": index } as CSSProperties}>
+                      <CaseStage item={item} disabled={Boolean(busy)} onPick={() => void applyCase(item)} />
+                    </div>
+                  ))}
+                </div>
               </div>
             </section>
           ) : view === "projects" ? (

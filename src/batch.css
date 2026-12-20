@@ -137,6 +137,8 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .studio-workspace { min-width:0; min-height:0; display:flex; flex-direction:column; padding:0 clamp(14px,2.25vw,44px); background:linear-gradient(165deg,#1e1e1e,#292929 12%,#151515 50%); border-radius:14px; }
 /* Create page: the preview is one frameless canvas and every control floats on it. */
 .studio-workspace.is-canvas { position:relative; padding:0; overflow:hidden; }
+/* Home: the case page is one surface right to the edges of the workspace, not a panel inside a panel. */
+.studio-workspace.is-home { padding:0; background:#0d0d0d; }
 .viewer { position:relative; min-height:0; flex:1; display:flex; flex-direction:column; overflow:hidden; border-radius:14px; background:#151515; }
 .viewer.is-canvas { background:transparent; border-radius:0; }
 /* The view switch and the versions switch float together over the top right corner. */
@@ -358,31 +360,31 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .library-card > span { display: flex; padding: 10px; align-items: center; justify-content: space-between; font-size: 12px; }
 
 .projects-view .viewer-heading, .cases-view .viewer-heading { position: static; }
-/* Home: each case is a stage — the source sphere, the instruction that was typed, the result sphere. */
-.cases-view { background:#0d0d0d; }
-.case-list { display:grid; grid-auto-rows:max-content; gap:18px; width:100%; max-width:1180px; margin:0 auto; padding:4px 16px 22px; overflow:auto; }
-.case-stage { position:relative; display:grid; grid-template-columns:minmax(0,1fr) clamp(260px,36%,400px) minmax(0,1fr); grid-template-areas:"before middle after"; align-items:center; min-height:clamp(330px,33vw,440px); padding:24px clamp(12px,2.5vw,40px) 26px; overflow:hidden; text-align:left; border:1px solid #262626; border-radius:16px; background:radial-gradient(120% 90% at 50% 58%,#202020 0%,#131313 52%,#0a0a0a 100%); }
-.case-stage:hover { border-color:#3d3d3d; }
-.case-stage:disabled { cursor:progress; }
-.case-floor { position:absolute; left:-30%; right:-30%; bottom:0; height:74%; transform:perspective(640px) rotateX(60deg); transform-origin:50% 100%; background-image:linear-gradient(rgba(255,255,255,.13) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.13) 1px,transparent 1px); background-size:72px 72px; -webkit-mask-image:linear-gradient(to top,#000 38%,transparent); mask-image:linear-gradient(to top,#000 38%,transparent); pointer-events:none; }
-.stage-orb { grid-area:before; display:flex; min-width:0; flex-direction:column; align-items:center; justify-content:flex-end; }
-.stage-orb.is-after { grid-area:after; }
-.stage-orb img { display:block; width:min(100%,clamp(200px,25vw,370px)); height:auto; aspect-ratio:1; filter:drop-shadow(0 22px 22px rgba(0,0,0,.55)); transition:filter .25s, transform .25s; }
-.case-stage:hover .stage-orb img { filter:drop-shadow(0 22px 24px rgba(0,0,0,.6)) brightness(1.07); transform:translateY(-3px); }
-.stage-caption { margin-top:2px; color:#9a9a9a; font-size:12px; letter-spacing:.08em; }
-.stage-middle { position:relative; grid-area:middle; display:grid; justify-items:start; gap:9px; min-width:0; padding:0 clamp(10px,2vw,32px); }
-.stage-middle::before, .stage-middle::after { content:""; position:absolute; top:50%; width:clamp(10px,2vw,32px); height:1px; }
-.stage-middle::before { right:100%; background:linear-gradient(90deg,transparent,#464646); }
-.stage-middle::after { left:100%; background:linear-gradient(90deg,#464646,transparent); }
-.stage-title { color:#ededed; font-size:15px; font-weight:620; line-height:1.4; }
-.stage-tags { display:flex; flex-wrap:wrap; gap:5px; }
-.stage-tags em { padding:1px 8px; border-radius:9px; background:#ffffff12; color:#c9c9c9; font-size:11px; font-style:normal; line-height:1.5; }
-.stage-bubble { display:flex; align-items:flex-start; gap:10px; width:100%; padding:13px 15px; border:1px solid #3d3d3d; border-radius:14px 14px 14px 4px; background:#1b1b1b; box-shadow:0 12px 26px rgba(0,0,0,.4); color:#ededed; font-size:15px; line-height:1.65; transition:border-color .2s, background .2s; }
-.stage-bubble > svg { flex:none; margin-top:4px; color:#d8d8d8; }
-.case-stage:hover .stage-bubble { border-color:#5a5a5a; background:#202020; }
-.stage-cta { display:flex; align-items:center; gap:6px; color:#9a9a9a; font-size:12px; font-weight:560; transition:color .2s; }
-.case-stage:hover .stage-cta { color:#fff; }
-.stage-flow { display:none; grid-area:flow; align-self:center; width:30px; height:30px; align-items:center; justify-content:center; border-radius:50%; background:#2a2a2a; color:#e6e6e6; }
+/* Home: each case is a pair of large material spheres — the texture as it came in and what the typed instruction
+   made of it — with the instruction underneath. Nothing frames or connects them; the page stays as bare as the
+   workbench's other views. */
+.cases-view { background:radial-gradient(72% 64% at 50% 30%,#191919 0%,#0d0d0d 74%); }
+/* The cases sit in the middle of the page when they fit (margin:auto), and at the top when they are taller. */
+.case-list { display:flex; flex:1; flex-direction:column; width:100%; max-width:1480px; margin:0 auto; padding:24px clamp(16px,2.5vw,40px) 44px; overflow:auto; }
+.cases { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(28px,4vw,64px) clamp(24px,3vw,48px); margin:auto 0; }
+/* The cases come in one after another when the page opens. */
+.case-item { min-width:0; animation:case-in .6s cubic-bezier(.2,.75,.25,1) both; animation-delay:calc(var(--order) * 90ms); }
+@keyframes case-in { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
+.case-pick { display:grid; width:100%; min-width:0; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; justify-items:center; column-gap:clamp(8px,1.2vw,16px); padding:0; border:0; background:none; color:inherit; }
+.case-pick:disabled { cursor:progress; }
+/* The keyboard focus ring stands a little off the whole case, so it does not touch the words. */
+.studio-shell .case-pick:focus-visible { outline-offset:10px; border-radius:28px; }
+.case-ball { display:block; width:min(100%,280px); aspect-ratio:1; }
+.case-ball img { display:block; width:100%; height:100%; filter:drop-shadow(0 28px 30px rgba(0,0,0,.7)); transition:transform .4s cubic-bezier(.2,.75,.25,1), filter .4s; }
+.case-turn { display:grid; width:28px; height:28px; place-items:center; border-radius:50%; color:var(--studio-muted); transition:color .25s, transform .4s; }
+.case-pick:hover .case-ball img, .case-pick:focus-visible .case-ball img { transform:translateY(-8px); filter:drop-shadow(0 40px 42px rgba(0,0,0,.75)) brightness(1.07); }
+.case-pick:hover .case-turn, .case-pick:focus-visible .case-turn { color:var(--studio-ink); transform:translateX(3px); }
+/* The instruction as it reads in the workbench's own input: the same small mark in front of the words. */
+.case-prompt { display:flex; grid-column:1 / -1; align-items:flex-start; justify-content:center; gap:9px; max-width:24em; margin:22px auto 0; color:#cfcfcf; font-size:clamp(15px,1.15vw,17px); line-height:1.65; text-align:left; transition:color .25s; }
+/* An instruction that runs to several lines keeps them even instead of leaving one character alone. */
+.case-prompt > span { text-wrap:balance; }
+.case-prompt > svg { flex:none; margin-top:4px; color:#8c8c8c; }
+.case-pick:hover .case-prompt, .case-pick:focus-visible .case-prompt { color:var(--studio-ink); }
 /* Rows take their content's height and the list scrolls; auto rows would be squeezed into one screen instead. */
 .project-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); grid-auto-rows:max-content; gap:14px; overflow:auto; padding:14px 16px 18px; }
 .project-card { position:relative; display:grid; min-width:0; text-align:left; overflow:hidden; border:1px solid #393939; border-radius:12px; background:#252525; }
@@ -493,14 +495,14 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .viewer-name h2 { font-size:14px; }
 }
 @media (max-width:900px) {
-  /* Narrow screens: the two spheres side by side with the arrow between them, the instruction underneath. */
-  .case-list { gap:10px; padding:4px 8px 14px; }
-  .case-stage { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); grid-template-areas:"before flow after" "middle middle middle"; min-height:0; padding:14px 10px 20px; row-gap:8px; }
-  .stage-orb img { width:min(100%,40vw); filter:drop-shadow(0 12px 14px rgba(0,0,0,.55)); }
-  .stage-flow { display:flex; }
-  .stage-middle { padding:8px 4px 0; }
-  .stage-middle::before, .stage-middle::after { display:none; }
-  .stage-bubble { font-size:14px; }
+  /* Narrow screens: one case per row, the two spheres side by side, the instruction underneath. */
+  .case-list { padding:14px 10px 28px; }
+  .cases { grid-template-columns:minmax(0,1fr); gap:30px; }
+  .case-pick { column-gap:10px; }
+  .case-ball { width:100%; }
+  .case-ball img { filter:drop-shadow(0 14px 16px rgba(0,0,0,.6)); }
+  .case-turn { width:22px; }
+  .case-prompt { max-width:none; margin-top:16px; font-size:14px; }
 }
 @media (max-width:760px) {
   .studio-grid { height:auto; grid-template-columns:minmax(0,1fr); }
@@ -530,5 +532,5 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .material-library { grid-template-columns:1fr 1fr; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .spinning { animation:none; }
+  .spinning, .case-item { animation:none; }
 }
