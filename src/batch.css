@@ -26,13 +26,19 @@
   outline: 2px solid var(--studio-accent);
   outline-offset: 3px;
 }
-.studio-header { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 9px; }
+.studio-header { display: flex; flex-wrap: wrap; min-height: 44px; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 0 9px; }
 .studio-path { display: flex; align-items: center; gap: 13px; min-width: 0; }
 .wordmark { display: flex; align-items: center; gap: 8px; letter-spacing: -.035em; font-size: 15px; white-space: nowrap; }
 .wordmark:hover { color: var(--studio-accent); }
 .brand-mark { display: grid; place-items: center; color: white; }
 .path-divider { width: 1px; height: 17px; background: #353535; }
 .studio-path h1 { margin: 0; font-size: 13px; font-weight: 620; color: #d1d1d1; white-space: nowrap; }
+/* 项目 says how many cards it holds, after its name. */
+.path-count { color: var(--studio-muted); font-size: 12px; white-space: nowrap; }
+/* What is picked on 项目 and what can be done with it, at the right end of the header. */
+.studio-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.studio-pick > span { color: var(--studio-muted); font-size: 12px; white-space: nowrap; }
+.batch-button[aria-disabled="true"] { opacity: .46; cursor: default; }
 
 .studio-grid { display: grid; grid-template-columns: 64px clamp(300px, 23vw, 360px) minmax(0,1fr); gap: 8px; height: calc(100svh - 52px); min-height: 650px; }
 .studio-grid.is-wide { grid-template-columns: 64px minmax(0,1fr); }
@@ -139,6 +145,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .studio-workspace.is-canvas { position:relative; padding:0; overflow:hidden; }
 /* Home: the case page is one surface right to the edges of the workspace, not a panel inside a panel. */
 .studio-workspace.is-home { padding:0; background:#0d0d0d; }
+/* 项目: the cards fill the workspace right up to the rail, as on Home; no strip of the workspace's own
+   background is left beside them. */
+.studio-workspace.is-projects { padding:0; background:var(--studio-panel); }
+.projects-view { border-radius:0; }
 .viewer { position:relative; min-height:0; flex:1; display:flex; flex-direction:column; overflow:hidden; border-radius:14px; background:#151515; }
 .viewer.is-canvas { background:transparent; border-radius:0; }
 /* The view switch and the versions switch float together over the top right corner. */
@@ -395,10 +405,21 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 }
 /* Rows take their content's height and the list scrolls; auto rows would be squeezed into one screen instead. */
 .project-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); grid-auto-rows:max-content; gap:14px; overflow:auto; padding:14px 16px 18px; }
-.project-card { position:relative; display:grid; min-width:0; text-align:left; overflow:hidden; border:1px solid #393939; border-radius:12px; background:#252525; }
+/* A card stretched to the height of its row leaves the room at its foot: the text stays right under the picture,
+   and what lies over the cover stays on the picture. */
+.project-card { position:relative; display:grid; grid-auto-rows:max-content; min-width:0; text-align:left; overflow:hidden; border:1px solid #393939; border-radius:12px; background:#252525; }
 .project-card:hover { border-color:#8d8d8d; }
-/* The state as a mark on the cover; the rename and delete buttons appear on hover at the other corner. */
-.project-badge { position:absolute; top:8px; left:8px; display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; background:rgba(14,14,14,.84); color:#e3e3e3; font-size:11px; pointer-events:none; }
+.project-card.is-picked, .project-card.is-picked:hover { border-color:var(--studio-accent); }
+/* The cover with what lies over it; the overlays take their corners from this box, not from the whole card. */
+.project-media { position:relative; display:grid; min-width:0; }
+/* The circle that picks a card for a download together with others. It always sits in the cover's corner, ahead
+   of the state mark, so it is found without a hover; it stays empty until the card is picked. */
+.project-pick { position:absolute; z-index:1; top:8px; left:8px; display:grid; width:22px; height:22px; place-items:center; padding:0; border:1.5px solid #ffffff8f; border-radius:50%; background:rgba(14,14,14,.78); color:transparent; transition:border-color .15s, background-color .15s, color .15s; }
+.project-pick:hover:not(:disabled) { border-color:#fff; }
+.project-pick[aria-checked="true"] { border-color:var(--studio-accent); background:var(--studio-accent); color:#141414; }
+.project-pick:disabled { border-color:#ffffff38; background:rgba(14,14,14,.5); }
+/* The state as a mark on the cover, after the circle; the rename and delete buttons appear on hover at the other corner. */
+.project-badge { position:absolute; top:8px; left:38px; display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; background:rgba(14,14,14,.84); color:#e3e3e3; font-size:11px; pointer-events:none; }
 .project-badge.done { background:rgba(22,45,30,.92); color:#bfe9c9; }
 .project-badge.failed { color:#ffc5c5; }
 .project-cover { display:grid; width:100%; aspect-ratio:16/9; overflow:hidden; background:#1c1c1c; }
@@ -516,6 +537,9 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .studio-grid { height:auto; grid-template-columns:minmax(0,1fr); }
   .studio-grid.is-wide { grid-template-columns:minmax(0,1fr); }
   .project-list { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; padding:4px 8px 12px; }
+  /* Phone: two cards to a row are too narrow for the circle, the state and the two buttons along one edge, so
+     rename and delete sit over the cover's lower corner instead. */
+  .project-actions { top:auto; bottom:8px; }
   .studio-rail .rail-divider { margin:0 5px; }
   .studio-rail { flex-direction:row; padding:4px 8px; }
   .rail-divider { width:1px; height:20px; }

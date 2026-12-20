@@ -1,11 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Ellipsis, Folders, Grid2X2,
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles, Sun,
   Trash2, Upload, X,
 } from "lucide-react";
-import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
+import { batchApi, maxBatchProjects, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
 import { environments } from "./environments";
 import { cases, type Case } from "./cases";
 import {
@@ -510,8 +510,11 @@ function VersionsPanel({ rows, openId, confirming, menuKey, onClose, onOpen, onD
   );
 }
 
-function ProjectCard({ project, onOpen, onRename, onDelete }: {
-  project: Project; onOpen: () => void; onRename: (name: string) => Promise<void>; onDelete: () => Promise<void>;
+// One project of the list. A click opens it. The circle in the cover's corner picks it for a download together
+// with others, and so does a click with Ctrl or ⌘ held; there is nothing to download before a texture has finished.
+function ProjectCard({ project, picked, pickable, onOpen, onPick, onRename, onDelete }: {
+  project: Project; picked: boolean; pickable: boolean; onOpen: () => void; onPick: () => void;
+  onRename: (name: string) => Promise<void>; onDelete: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<"view" | "rename" | "confirm">("view");
   const [error, setError] = useState("");
@@ -519,20 +522,36 @@ function ProjectCard({ project, onOpen, onRename, onDelete }: {
   const columns = project.covers.length > 3 ? 2 : Math.max(project.covers.length, 1);
   // Running work cannot be deleted; the server refuses it, so the button says so up front.
   const locked = project.active > 0;
+  function activate(event: ReactMouseEvent<HTMLButtonElement>) {
+    if (pickable && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onPick(); } else onOpen();
+  }
   async function remove() {
     setError("");
     try { await onDelete(); } catch (error) { setError(errorText(error)); }
   }
   return (
-    <article className="project-card">
-      <button type="button" className="project-cover" onClick={onOpen} aria-label={`打开项目：${project.name}`}
-        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-        {project.covers.map(url => <img key={url} src={url} alt="" loading="lazy" />)}
-      </button>
-      {projectBadge(project) && <span className={`project-badge ${projectBadge(project)}`}>
-        {project.active ? <LoaderCircle size={12} className="spinning" /> : project.failed ? <CircleAlert size={12} /> : <Check size={12} strokeWidth={2.6} />}
-        {projectState(project)}
-      </span>}
+    <article className={`project-card${picked ? " is-picked" : ""}`}>
+      {/* The cover and what lies over it share one box, so each keeps its own corner of the picture. */}
+      <div className="project-media">
+        <button type="button" className="project-cover" onClick={activate} aria-label={`打开项目：${project.name}`}
+          style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+          {project.covers.map(url => <img key={url} src={url} alt="" loading="lazy" />)}
+        </button>
+        <button type="button" className="project-pick" role="checkbox" aria-checked={picked} disabled={!pickable} onClick={onPick}
+          aria-label={`${picked ? "取消选择" : "选择"}「${project.name}」`}
+          title={pickable ? (picked ? "从要一起下载的里面去掉" : "选进要一起下载的；也可以按住 Ctrl 点这张卡片（Mac 上是 ⌘）") : "还没有生成结果，不能下载"}>
+          <Check size={12} strokeWidth={3.2} />
+        </button>
+        {projectBadge(project) && <span className={`project-badge ${projectBadge(project)}`}>
+          {project.active ? <LoaderCircle size={12} className="spinning" /> : project.failed ? <CircleAlert size={12} /> : <Check size={12} strokeWidth={2.6} />}
+          {projectState(project)}
+        </span>}
+        {mode === "view" && <div className="project-actions">
+          <button type="button" className="icon-action" aria-label="重命名" title="重命名" onClick={() => setMode("rename")}><Pencil size={13} /></button>
+          <button type="button" className="icon-action" aria-label="删除" title={locked ? "处理中，完成后再删除" : "删除"} disabled={locked}
+            onClick={() => setMode("confirm")}><Trash2 size={13} /></button>
+        </div>}
+      </div>
       <div className="project-info">
         {mode === "rename" ? <NameField value={project.name} onSave={onRename} onDone={() => setMode("view")} />
           : mode === "confirm" ? <div className="project-confirm">
@@ -543,7 +562,7 @@ function ProjectCard({ project, onOpen, onRename, onDelete }: {
             </span>
             {error && <p className="project-confirm-error" role="alert">{error}</p>}
           </div>
-          : <button type="button" className="project-summary" onClick={onOpen}>
+          : <button type="button" className="project-summary" onClick={activate}>
             <strong title={project.name}>{project.name}</strong>
             {/* What was asked, so a project is told from its neighbours; the time only while nothing has been typed. */}
             <span className="project-meta">
@@ -558,11 +577,6 @@ function ProjectCard({ project, onOpen, onRename, onDelete }: {
             </span>
           </button>}
       </div>
-      {mode === "view" && <div className="project-actions">
-        <button type="button" className="icon-action" aria-label="重命名" title="重命名" onClick={() => setMode("rename")}><Pencil size={13} /></button>
-        <button type="button" className="icon-action" aria-label="删除" title={locked ? "处理中，完成后再删除" : "删除"} disabled={locked}
-          onClick={() => setMode("confirm")}><Trash2 size={13} /></button>
-      </div>}
     </article>
   );
 }
@@ -593,6 +607,8 @@ export default function BatchApp() {
   const [status, setStatus] = useState<ServiceStatus>();
   const [serverError, setServerError] = useState("");
   const [page, setPage] = useState<Page>("home");
+  // Cards picked on 项目 for one download together; a card is picked by its circle or by a click with Ctrl or ⌘ held.
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [openId, setOpenId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [sample, setSample] = useState<Sample>(samples[0]);
@@ -1282,6 +1298,16 @@ export default function BatchApp() {
 
   const progress = open ? `${open.total - running}/${open.total}` : "";
 
+  // Only cards that are still listed, and have something to download, stay picked; leaving 项目 lets the pick go.
+  useEffect(() => { if (page !== "projects") setPickedIds([]); }, [page]);
+  const downloadable = projects.filter(item => item.downloadUrl);
+  const picked = pickedIds.filter(id => downloadable.some(item => item.id === id));
+  const allPicked = picked.length > 0 && picked.length === downloadable.length;
+  const tooMany = picked.length > maxBatchProjects;
+  function togglePick(id: string) {
+    setPickedIds(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+  }
+
   return (
     <div className="studio-shell">
       <header className="studio-header">
@@ -1291,7 +1317,20 @@ export default function BatchApp() {
           </button>
           <span className="path-divider" aria-hidden="true" />
           <h1>{view === "home" ? "案例" : view === "create" ? "生成" : "项目"}</h1>
+          {view === "projects" && projects.length > 0 && <span className="path-count">{projects.length} 个</span>}
         </div>
+        {/* What is picked on 项目, and what can be done with it: everything at once, the download, or nothing. */}
+        {view === "projects" && picked.length > 0 && (
+          <div className="studio-pick" role="group" aria-label="一起下载">
+            <span aria-live="polite">已选 {picked.length} 个</span>
+            {tooMany && <span className="pick-limit">一次最多下载 {maxBatchProjects} 个</span>}
+            <button type="button" className="batch-button quiet" aria-pressed={allPicked}
+              onClick={() => setPickedIds(allPicked ? [] : downloadable.map(item => item.id))}>{allPicked ? "取消全选" : "全选"}</button>
+            <a className="batch-button" aria-disabled={tooMany} href={tooMany ? undefined : batchApi.downloadProjects(picked)}>
+              <ArrowDownToLine size={14} /> 下载 ZIP</a>
+            <button type="button" className="icon-action" aria-label="取消选择" title="取消选择" onClick={() => setPickedIds([])}><X size={14} /></button>
+          </div>
+        )}
       </header>
 
       <input hidden ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/webp,.zip,application/zip"
@@ -1438,7 +1477,7 @@ export default function BatchApp() {
           </div>
         </aside>}
 
-        <div className={`studio-workspace ${view === "home" ? "is-home" : ""} ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
+        <div className={`studio-workspace ${view === "home" ? "is-home" : ""} ${view === "projects" ? "is-projects" : ""} ${view === "home" || view === "projects" || library ? "" : "is-canvas"}`}>
           {view === "home" ? (
             <section className="viewer cases-view" aria-label="案例">
               <CaseFloor />
@@ -1464,7 +1503,9 @@ export default function BatchApp() {
                 </div>
               ) : (
                 <div className="project-list">
-                  {projects.map(project => <ProjectCard key={project.id} project={project} onOpen={() => openProject(project.id)}
+                  {projects.map(project => <ProjectCard key={project.id} project={project}
+                    picked={picked.includes(project.id)} pickable={Boolean(project.downloadUrl)}
+                    onOpen={() => openProject(project.id)} onPick={() => togglePick(project.id)}
                     onRename={name => renameProject(project.id, name)} onDelete={() => deleteProject(project.id)} />)}
                 </div>
               )}

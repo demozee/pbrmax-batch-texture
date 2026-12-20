@@ -11,6 +11,8 @@ const types = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
 const maxImageBytes = 20 * 1024 * 1024;
 const maxZipBytes = 100 * 1024 * 1024;
 const maxZipImages = 60;
+// Projects taken in one download. Their ids travel in the address, which servers cut off somewhere above this.
+const maxBatchProjects = 300;
 const mapIds = ["basecolor", "normal", "height", "roughness", "ao"];
 // 混合 PBR: Tatami regenerates these from the edit; the package's other maps are kept as they are.
 const hybridMaps = ["basecolor", "roughness"];
@@ -129,6 +131,21 @@ function readZipImage(entry, limit) {
 function safeName(name) {
   return name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}._ -]+/gu, "_")
     .replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "texture";
+}
+
+// A project's name as the name of its folder in a download. Unlike safeName it keeps every dot, since a project
+// name has no extension to cut, and the · that separates a version from its material's name stays too.
+function folderName(name) {
+  return name.replace(/[^\p{L}\p{N}._ ·-]+/gu, "_").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "project";
+}
+
+// Two projects can carry one name (it is the time of import until it is changed), so the later one is numbered,
+// the way a second file of one name is when it is copied into a folder.
+function uniqueFolderName(name, taken) {
+  let candidate = name;
+  for (let count = 2; taken.has(candidate); count++) candidate = `${name} (${count})`;
+  taken.add(candidate);
+  return candidate;
 }
 
 // The instruction as the form held it: the main box and the variables chosen under it. It is kept with a project
@@ -543,56 +560,80 @@ export function createBatchApi(env = process.env) {
   // A project without textures has nothing to show or download; earlier versions could leave such empty ones behind.
   for (const project of projects.filter(item => !tasks.some(task => task.projectId === item.id))) dropProject(project.id);
 
-  async function download(res, jobs, prefix = "pbrmax-materials") {
-    if (!jobs.length) throw new HttpError(409, "没有可打包的已完成贴图");
-    const zip = new JSZip();
-    for (const task of jobs) {
-      const folder = zip.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`);
-      // 沿用原贴图 and 混合 PBR ship what the package came with, including maps outside the five the workbench previews.
-      const fromPackage = task.outputMode === "reuse-maps" || task.outputMode === "hybrid";
-      const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
-        .filter(map => existsSync(taskPath(task, `${map}.png`)));
-      const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
-      folder.file("edited.png", createReadStream(imageFile(task, "edited").file));
-      for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(imageFile(task, map).file));
-      const project = projects.find(item => item.id === task.projectId);
-      const previous = project?.parent ? `第 ${project.parent.version} 版` : "";
-      folder.file("material.json", JSON.stringify({
-        sourceFile: task.name,
-        sourceUrl: task.sourceUrl || null,
-        sourceLicense: Object.hasOwn(task, "sourceLicense") ? task.sourceLicense
-          : task.licenseConfirmation === "provided-by-importer" ? "CC0-1.0" : null,
-        ...(task.sourceArchive ? { sourceArchive: task.sourceArchive, archiveEntry: task.archiveEntry } : {}),
-        licenseConfirmation: task.licenseConfirmation,
-        prompt: task.prompt,
-        mode: task.mode,
-        outputMode: task.outputMode ?? "pbr",
-        // Which version of its material this texture is, and the version it was made from when it is not the first.
-        ...(project?.version ? { version: project.version, ...(previous ? { previousVersion: previous } : {}) } : {}),
-        imageEditor: task.mode === "demo" ? "local-demo" : task.model,
-        ...(task.editor ? { imageProvider: task.editor } : {}),
-        mapGenerator: !outputMaps.length ? null
-          : task.outputMode === "reuse-maps" ? "source-package"
-          : task.outputMode === "hybrid" ? `${task.mode === "demo" ? "local-demo" : "Comfy Tatami"} + source-package`
-          : task.mode === "demo" ? "local-demo" : "Comfy Tatami",
-        // 混合 PBR is the one mode whose maps come from two places, so it says which came from where.
-        ...(task.outputMode === "hybrid" ? {
-          generatedMaps: hybridMaps, reusedMaps: outputMaps.filter(map => !hybridMaps.includes(map)),
-        } : {}),
-        ...(task.alignment ? { editAlignment: {
-          verticalStretch: Number(task.alignment.stretch.toFixed(5)),
-          structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
-        maps: outputMaps,
-        // The files the user sent back in place of what the run produced: edited.png and/or maps.
-        ...(Object.keys(task.custom ?? {}).length ? { replacedFiles: Object.keys(task.custom) } : {}),
-      }, null, 2));
-    }
-    const entry = jobs.length === 1 ? `pbrmax-${jobs[0].id.slice(0, 8)}` : prefix;
+  // What the folder of one finished texture holds in a download: the edited picture, the maps its output mode
+  // ships, and the note on where it all came from.
+  function textureFolder(folder, task) {
+    // 沿用原贴图 and 混合 PBR ship what the package came with, including maps outside the five the workbench previews.
+    const fromPackage = task.outputMode === "reuse-maps" || task.outputMode === "hybrid";
+    const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
+      .filter(map => existsSync(taskPath(task, `${map}.png`)));
+    const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
+    folder.file("edited.png", createReadStream(imageFile(task, "edited").file));
+    for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(imageFile(task, map).file));
+    const project = projects.find(item => item.id === task.projectId);
+    const previous = project?.parent ? `第 ${project.parent.version} 版` : "";
+    folder.file("material.json", JSON.stringify({
+      sourceFile: task.name,
+      sourceUrl: task.sourceUrl || null,
+      sourceLicense: Object.hasOwn(task, "sourceLicense") ? task.sourceLicense
+        : task.licenseConfirmation === "provided-by-importer" ? "CC0-1.0" : null,
+      ...(task.sourceArchive ? { sourceArchive: task.sourceArchive, archiveEntry: task.archiveEntry } : {}),
+      licenseConfirmation: task.licenseConfirmation,
+      prompt: task.prompt,
+      mode: task.mode,
+      outputMode: task.outputMode ?? "pbr",
+      // Which version of its material this texture is, and the version it was made from when it is not the first.
+      ...(project?.version ? { version: project.version, ...(previous ? { previousVersion: previous } : {}) } : {}),
+      imageEditor: task.mode === "demo" ? "local-demo" : task.model,
+      ...(task.editor ? { imageProvider: task.editor } : {}),
+      mapGenerator: !outputMaps.length ? null
+        : task.outputMode === "reuse-maps" ? "source-package"
+        : task.outputMode === "hybrid" ? `${task.mode === "demo" ? "local-demo" : "Comfy Tatami"} + source-package`
+        : task.mode === "demo" ? "local-demo" : "Comfy Tatami",
+      // 混合 PBR is the one mode whose maps come from two places, so it says which came from where.
+      ...(task.outputMode === "hybrid" ? {
+        generatedMaps: hybridMaps, reusedMaps: outputMaps.filter(map => !hybridMaps.includes(map)),
+      } : {}),
+      ...(task.alignment ? { editAlignment: {
+        verticalStretch: Number(task.alignment.stretch.toFixed(5)),
+        structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
+      maps: outputMaps,
+      // The files the user sent back in place of what the run produced: edited.png and/or maps.
+      ...(Object.keys(task.custom ?? {}).length ? { replacedFiles: Object.keys(task.custom) } : {}),
+    }, null, 2));
+  }
+
+  // The ZIP goes out as it is read, file by file; `entry` names the download without its .zip.
+  function sendZip(res, zip, entry) {
     res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${entry}.zip"` });
     const stream = zip.generateNodeStream({ streamFiles: true });
     stream.on("error", error => res.destroy(error));
     res.on("close", () => stream.destroy());
     stream.pipe(res);
+  }
+
+  // Finished textures in one ZIP, a folder of its own for each.
+  async function download(res, jobs, prefix = "pbrmax-materials") {
+    if (!jobs.length) throw new HttpError(409, "没有可打包的已完成贴图");
+    const zip = new JSZip();
+    for (const task of jobs) textureFolder(zip.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`), task);
+    sendZip(res, zip, jobs.length === 1 ? `pbrmax-${jobs[0].id.slice(0, 8)}` : prefix);
+  }
+
+  // Chosen projects in one ZIP, in the order they were chosen: a folder named after each project, holding what
+  // the project's own download holds. A project without a finished texture has nothing to give and is left out.
+  async function downloadProjects(res, chosen) {
+    const ready = chosen.filter(item => tasks.some(task => task.projectId === item.id && task.status === "completed"));
+    if (!ready.length) throw new HttpError(409, chosen.length ? "所选的项目还没有生成结果" : "项目不存在");
+    const zip = new JSZip();
+    const taken = new Set();
+    for (const project of ready) {
+      const folder = zip.folder(uniqueFolderName(folderName(project.name), taken));
+      for (const task of tasks.filter(item => item.projectId === project.id && item.status === "completed")) {
+        textureFolder(folder.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`), task);
+      }
+    }
+    sendZip(res, zip, `pbrmax-projects-${ready.length}`);
   }
 
   return async function batchApi(req, res, next) {
@@ -624,6 +665,15 @@ export function createBatchApi(env = process.env) {
       if (method === "GET" && pathname === "/batch-api/projects") {
         // Newest first. Imported projects are filed in that order already; migrated ones are sorted here.
         return json(res, 200, projects.toSorted((a, b) => b.createdAt - a.createdAt).map(publicProject));
+      }
+      // The projects picked on 项目 in one download. Ids that are not ids are passed over; ones that match no
+      // project simply give no folder.
+      if (method === "GET" && pathname === "/batch-api/projects/download") {
+        const ids = [...new Set((new URL(req.url, "http://localhost").searchParams.get("ids") ?? "").split(",")
+          .filter(id => projectIdPattern.test(id)))];
+        if (!ids.length) throw new HttpError(400, "没有选择要下载的项目");
+        if (ids.length > maxBatchProjects) throw new HttpError(413, `一次最多下载 ${maxBatchProjects} 个项目`);
+        return await downloadProjects(res, ids.map(id => projects.find(item => item.id === id)).filter(Boolean));
       }
       const projectRoute = /^\/batch-api\/projects\/([\da-f-]{36})\/download$/.exec(pathname);
       if (projectRoute) {

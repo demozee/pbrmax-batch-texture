@@ -152,4 +152,9 @@ export const batchApi = {
   remove: (id: string) => call<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   download: (id?: string) => id ? `/batch-api/tasks/${id}/download` : "/batch-api/download",
   downloadProject: (id: string) => `/batch-api/projects/${id}/download`,
+  // Projects picked on 项目 in one ZIP, a folder named after each of them.
+  downloadProjects: (ids: string[]) => `/batch-api/projects/download?ids=${ids.join(",")}`,
 };
+
+// How many projects the server packs into one download; their ids travel in the address.
+export const maxBatchProjects = 300;
