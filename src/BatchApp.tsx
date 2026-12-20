@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Folders, Grid2X2,
+  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Ellipsis, Folders, Grid2X2,
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
   Trash2, Upload, X,
 } from "lucide-react";
@@ -150,38 +151,95 @@ function Preview({ url, label, tiled }: { url: string; label: string; tiled: boo
 }
 
 // One image of the toolbar. The thumbnail picks what is shown; the files of a finished texture can also be taken
-// out one by one and sent back after a fix. Those two wait over the thumbnail until the tile is in use, and a
-// replaced one says so on the thumbnail itself, where the mark is the way back to what the run produced. The
-// source and the edited picture can also be taken onto 输入贴图 as the start of the next version.
-type MapTool = { label: string; title: string; icon: ReactNode; run: () => void };
-function TextureTile({ image, selected, onSelect, replaced, busy, dragLabel, onDragStart, onDragEnd, onDownload, onReplace, onRestore }: {
+// out one by one and sent back after a fix. Those two are in a window that floats over the toolbar while the
+// thumbnail is in use (MapToolsWindow, placed by the page since the toolbar clips what leaves it). A replaced one
+// says so on the thumbnail itself, where the mark is the way back to what the run produced. The source and the
+// edited picture can also be taken onto 输入贴图 as the start of the next version.
+type MapTool = { label: string; text: string; title: string; icon: ReactNode; run: () => void };
+// What a thumbnail of a finished texture offers beyond picking it.
+type FileActions = { replaced: boolean; busy: boolean; onDownload: () => void; onReplace: () => void; onRestore: () => void };
+// How the thumbnail hands its file window over: it opens under the pointer, closes when the pointer or the focus
+// leaves, opens to stay from a click, and opens with the keyboard's way in.
+type MapToolsHandlers = {
+  open: boolean;
+  onEnter: (tile: HTMLElement, byFocus: boolean) => void; onLeave: () => void;
+  onToggle: (tile: HTMLElement) => void; onKeyOpen: (tile: HTMLElement) => void;
+};
+function TextureTile({ image, selected, onSelect, replaced, busy, dragLabel, onDragStart, onDragEnd, onDownload, onReplace, onRestore, tools }: {
   image: ImageView; selected: boolean; onSelect: () => void; replaced?: boolean; busy?: boolean;
   dragLabel?: string; onDragStart?: (event: ReactDragEvent<HTMLElement>) => void; onDragEnd?: () => void;
-  onDownload?: () => void; onReplace?: () => void; onRestore?: () => void;
+  onDownload?: () => void; onReplace?: () => void; onRestore?: () => void; tools?: MapToolsHandlers;
 }) {
-  const tools: MapTool[] = [];
-  if (onDownload) tools.push({ label: `下载${image.label}`, title: "只下载这一张", icon: <ArrowDownToLine size={12} />, run: onDownload });
-  if (onReplace) tools.push({ label: `替换${image.label}`, title: "上传在本地改过的这一张", icon: <Upload size={12} />, run: onReplace });
+  const files = Boolean(tools && (onDownload || onReplace));
   return (
     <div className={selected ? "batch-map is-selected" : "batch-map"}>
-      <button type="button" className="batch-map-pick" disabled={!image.url} onClick={onSelect} draggable={Boolean(onDragStart)}
-        onDragStart={onDragStart} onDragEnd={onDragEnd} title={dragLabel ? `可以拖到「输入贴图」，以${dragLabel}为起点接着改` : undefined}
-        aria-pressed={selected} aria-label={`预览${image.label}`}>
+      <button type="button" className="batch-map-pick" disabled={!image.url}
+        onClick={event => { if (files && selected) tools.onToggle(event.currentTarget); else onSelect(); }}
+        draggable={Boolean(onDragStart)} onDragStart={onDragStart} onDragEnd={onDragEnd}
+        title={dragLabel ? `可以拖到「输入贴图」，以${dragLabel}为起点接着改` : undefined}
+        // A touch has no hover to keep the window open with, so only a mouse opens it by coming over.
+        onPointerEnter={files ? event => { if (event.pointerType === "mouse") tools.onEnter(event.currentTarget, false); } : undefined}
+        onPointerLeave={files ? tools.onLeave : undefined}
+        onFocus={files ? event => { if (event.currentTarget.matches(":focus-visible")) tools.onEnter(event.currentTarget, true); } : undefined}
+        onBlur={files ? tools.onLeave : undefined}
+        onKeyDown={files ? event => { if (event.key === "ArrowUp") { event.preventDefault(); tools.onKeyOpen(event.currentTarget); } } : undefined}
+        aria-pressed={selected} aria-label={`预览${image.label}`}
+        aria-haspopup={files ? "true" : undefined} aria-expanded={files ? tools.open : undefined}>
         <span className="batch-map-image">
           {image.url ? <img src={image.url} alt="" loading="lazy" /> : <ScanLine size={18} strokeWidth={1.35} />}
         </span>
         <span>{image.label}</span>
       </button>
+      {/* Without a hover the window opens from a tap on this; the thumbnail's own tap still only picks it. */}
+      {files && <button type="button" className="batch-map-more" aria-label={`${image.label}的下载和上传`} title="下载或上传这一张"
+        onClick={event => tools.onToggle(event.currentTarget.parentElement.querySelector(".batch-map-pick") as HTMLElement)}><Ellipsis size={13} /></button>}
       {replaced && onRestore && <button type="button" className="batch-map-mark" disabled={busy} onClick={onRestore}
         aria-label={`恢复生成的${image.label}`} title="已替换成你上传的文件，点这里恢复成生成的结果">
         <RotateCcw size={10} strokeWidth={2.2} />已替换
       </button>}
-      {tools.length > 0 && <span className="batch-map-tools">
-        {tools.map(tool => <button key={tool.label} type="button" className="map-tool" aria-label={tool.label} title={tool.title}
-          disabled={busy} onClick={tool.run}>{tool.icon}</button>)}
-      </span>}
     </div>
   );
+}
+
+// Where a thumbnail is on the page, for putting its file window over its top edge.
+type MapToolsAnchor = { id: Surface; tile: HTMLElement; left: number; width: number; top: number };
+
+// The download and upload of one thumbnail, in a window over the toolbar's top edge: named after the file, wide
+// enough to read and to hit. It stays while the pointer or the focus is on it; the keyboard moves between its
+// buttons and leaves the way it came.
+function MapToolsWindow({ title, tools, anchor, busy, focusFirst, onEnter, onLeave, onClose }: {
+  title: string; tools: MapTool[]; anchor: MapToolsAnchor; busy: boolean; focusFirst: boolean;
+  onEnter: () => void; onLeave: () => void; onClose: (where: "back" | "next") => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState(anchor.left + anchor.width / 2);
+  useLayoutEffect(() => {
+    const width = ref.current?.offsetWidth ?? 0;
+    setLeft(Math.max(8, Math.min(anchor.left + (anchor.width - width) / 2, window.innerWidth - width - 8)));
+    if (focusFirst) ref.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  }, [anchor, focusFirst]);
+  return <div ref={ref} className="map-tools" role="toolbar" aria-label={`${title}的文件`}
+    style={{ left, bottom: window.innerHeight - anchor.top + 8 }}
+    onPointerEnter={onEnter} onPointerLeave={onLeave} onFocus={onEnter} onBlur={onLeave}
+    onKeyDown={event => {
+      const buttons = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+      const index = buttons.indexOf(document.activeElement as HTMLElement);
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+        buttons[(index + step + buttons.length) % buttons.length]?.focus();
+      } else if (event.key === "Tab") {
+        // The window is at the end of the document; Tab keeps walking the toolbar from where the thumbnail is.
+        if (!event.shiftKey && index === buttons.length - 1) { event.preventDefault(); onClose("next"); }
+        else if (event.shiftKey && index === 0) { event.preventDefault(); onClose("back"); }
+      }
+    }}>
+    <span className="map-tools-title">{title}</span>
+    <span className="map-tools-buttons">
+      {tools.map(tool => <button key={tool.label} type="button" aria-label={tool.label} title={tool.title} disabled={busy}
+        onClick={tool.run}>{tool.icon}{tool.text}</button>)}
+    </span>
+  </div>;
 }
 
 // A self-contained brief an AI coding agent can follow to install ComfyUI and the Tatami weights.
@@ -494,6 +552,13 @@ export default function BatchApp() {
   const [versionMenu, setVersionMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const versionMenuRef = useRef<HTMLDivElement>(null);
   const [confirmVersion, setConfirmVersion] = useState("");
+  // The file window of a toolbar thumbnail (MapToolsWindow): which thumbnail and where its top edge is; whether it
+  // stays until dismissed, having been clicked or keyed open, instead of until the pointer leaves; and whether the
+  // keyboard is on its way into it.
+  const [mapTools, setMapTools] = useState<{ anchor: MapToolsAnchor; pinned: boolean; focusFirst: boolean } | null>(null);
+  // The window opens a moment after the pointer comes to a thumbnail, so passing over the toolbar opens nothing,
+  // and closes a moment after the pointer or the focus leaves it, so it survives the way across to itself.
+  const mapToolsTimer = useRef(0);
   // The versions panel shows itself once a version can be continued from, until the user puts it away; that
   // choice is remembered.
   const [versionsChoice, setVersionsChoice] = useState<"" | "open" | "closed">(() => {
@@ -694,6 +759,8 @@ export default function BatchApp() {
   function startVersionDrag(event: ReactDragEvent<HTMLElement> | null, drag: VersionDrag | null) {
     versionDrag.current = drag;
     if (!event || !drag) { setDragLabel(""); return; }
+    // A thumbnail taken onto 输入贴图 takes nothing else with it.
+    setMapTools(null);
     event.dataTransfer.setData("application/x-pbr-version", JSON.stringify(drag));
     event.dataTransfer.effectAllowed = "copy";
   }
@@ -856,13 +923,102 @@ export default function BatchApp() {
   const showMaps = selected?.outputMode !== "edit-only" && (Boolean(selected) || Boolean(sample.maps));
   // What one thumbnail offers beyond picking it: the files of a finished texture, never the source.
   const doneTask = selected?.status === "completed" ? selected : null;
-  function fileActions(id: ImageView["id"]) {
+  function fileActions(id: ImageView["id"]): Partial<FileActions> {
     if (!doneTask || id === "original") return {};
     return {
       replaced: doneTask.replaced?.includes(id), busy: Boolean(busy),
       onDownload: () => downloadFile(id), onReplace: () => askReplace(id), onRestore: () => void restoreFile(id),
     };
   }
+  // The file window opens under the pointer, goes when the pointer or the focus leaves, and stays when it was
+  // clicked or keyed open. It sits over the top edge of the thumbnail, placed by the page because the toolbar
+  // clips what leaves it. Esc puts it away for as long as the same thumbnail keeps the keyboard's focus, so it
+  // does not come straight back.
+  const mapToolsDismissed = useRef<HTMLElement | null>(null);
+  function showMapTools(id: ImageView["id"], tile: HTMLElement, pinned = false, focusFirst = false) {
+    window.clearTimeout(mapToolsTimer.current);
+    mapToolsDismissed.current = null;
+    const rect = tile.getBoundingClientRect();
+    setMapTools(previous => previous && previous.anchor.tile === tile && previous.pinned === pinned && previous.focusFirst === focusFirst
+      ? previous
+      : { anchor: { id, tile, left: rect.left, width: rect.width, top: rect.top }, pinned, focusFirst });
+  }
+  function enterMapTools(id: ImageView["id"], tile: HTMLElement, byFocus: boolean) {
+    if (byFocus && mapToolsDismissed.current === tile) return;
+    mapToolsDismissed.current = null;
+    window.clearTimeout(mapToolsTimer.current);
+    mapToolsTimer.current = window.setTimeout(() => showMapTools(id, tile), 80);
+  }
+  function stayMapTools() {
+    window.clearTimeout(mapToolsTimer.current);
+  }
+  function leaveMapTools() {
+    window.clearTimeout(mapToolsTimer.current);
+    mapToolsTimer.current = window.setTimeout(() => setMapTools(previous => previous?.pinned ? previous : null), 160);
+  }
+  function toggleMapTools(id: ImageView["id"], tile: HTMLElement) {
+    if (mapTools?.anchor.tile !== tile) showMapTools(id, tile, true, true);
+    else if (mapTools.pinned) closeMapTools("back");
+    else showMapTools(id, tile, true, true);
+  }
+  // The keyboard leaves the window the way it came, or on to the next thumbnail as if the window were not there.
+  function closeMapTools(where: "back" | "next" | null) {
+    const tile = mapTools?.anchor.tile;
+    setMapTools(null);
+    window.clearTimeout(mapToolsTimer.current);
+    if (!tile?.isConnected || !where) return;
+    if (where === "back") { tile.focus(); return; }
+    const tiles = [...document.querySelectorAll<HTMLElement>(".batch-map-pick:not(:disabled)")];
+    (tiles[tiles.indexOf(tile) + 1] ?? tile).focus();
+  }
+  // How such a thumbnail hands its window over; a thumbnail without files to take out has no window.
+  function mapToolsFor(id: ImageView["id"]): MapToolsHandlers | undefined {
+    if (!doneTask || id === "original") return undefined;
+    return {
+      open: mapTools?.anchor.id === id,
+      onEnter: (tile, byFocus) => enterMapTools(id, tile, byFocus), onLeave: leaveMapTools,
+      onToggle: tile => toggleMapTools(id, tile), onKeyOpen: tile => showMapTools(id, tile, true, true),
+    };
+  }
+  const mapToolsImage = mapTools ? [...sources, ...channelImages].find(image => image.id === mapTools.anchor.id) : undefined;
+  const mapToolsActions = mapToolsImage ? fileActions(mapToolsImage.id) : {};
+  const mapToolsList: MapTool[] = !mapToolsImage ? [] : [
+    ...(mapToolsActions.onDownload ? [{ label: `下载${mapToolsImage.label}`, text: "下载", title: "只下载这一张", icon: <ArrowDownToLine size={14} />,
+      run: () => { mapToolsActions.onDownload?.(); closeMapTools(null); } }] : []),
+    ...(mapToolsActions.onReplace ? [{ label: `上传${mapToolsImage.label}`, text: "上传", title: "上传在本地改好的这一张，替换生成的结果；生成的那一张留着，可以恢复", icon: <Upload size={14} />,
+      run: () => { mapToolsActions.onReplace?.(); closeMapTools(null); } }] : []),
+  ];
+  // A window whose thumbnail has lost its files, or has gone with the project that was switched away from, closes.
+  useEffect(() => { if (mapTools && !mapToolsList.length) setMapTools(null); }, [mapTools, mapToolsList.length]);
+  // One that was opened to stay goes when the pointer presses anywhere else; either kind goes when the page moves
+  // under it, and Esc closes it from wherever the focus is, before that acts on the key.
+  useEffect(() => {
+    if (!mapTools) return;
+    const close = () => setMapTools(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const inside = Boolean(document.activeElement?.closest(".map-tools"));
+      mapToolsDismissed.current = mapTools.anchor.tile;
+      setMapTools(null);
+      if (inside && mapTools.anchor.tile.isConnected) mapTools.anchor.tile.focus();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (mapTools.pinned && !target?.closest(".map-tools") && !target?.closest(".batch-map")) close();
+    };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [mapTools]);
   // 原始贴图 and 改图结果 can be taken onto 输入贴图 as well, to start the next version from that one texture.
   function dragActions(id: ImageView["id"]) {
     if (!open || !selected) return {};
@@ -1244,10 +1400,10 @@ export default function BatchApp() {
                     <div className="dock-maps">
                       {/* Only what exists: a map gets its thumbnail once it has been generated. */}
                       {(selected || !sample.maps) && <div className="dock-sources">
-                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} {...dragActions(image.id)} />)}
+                        {sources.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} {...dragActions(image.id)} tools={mapToolsFor(image.id)} />)}
                       </div>}
                       {showMaps && <div className="dock-channels" aria-label="PBR 贴图">
-                        {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} />)}
+                        {channelImages.filter(image => image.url).map(image => <TextureTile key={image.id} image={image} selected={current.id === image.id} onSelect={() => chooseImage(image.id)} {...fileActions(image.id)} tools={mapToolsFor(image.id)} />)}
                       </div>}
                     </div>
                     {viewMode === "material" && (
@@ -1300,6 +1456,12 @@ export default function BatchApp() {
                         onClick={() => { setConfirmVersion(menuRow.key); setVersionMenu(null); }}><Trash2 size={13} /> 删除</button>
                     </div>
                   </>}
+                  {/* The file window of a thumbnail sits at the end of the document, fixed to the window: on the toolbar
+                      it would be held in place and cut off by the strip of thumbnails. */}
+                  {mapTools && mapToolsList.length > 0 && mapToolsImage && createPortal(
+                    <MapToolsWindow title={mapToolsImage.label} tools={mapToolsList} anchor={mapTools.anchor}
+                      busy={Boolean(mapToolsActions.busy)} focusFirst={mapTools.focusFirst}
+                      onEnter={stayMapTools} onLeave={leaveMapTools} onClose={closeMapTools} />, document.body)}
                 </>
               )}
             </section>
