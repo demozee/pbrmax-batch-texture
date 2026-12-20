@@ -10,7 +10,7 @@ import {
   composePrompt, dirtOptions, finishOptions, layoutOptions, noVars, readForm, styleOptions, wearOptions,
   type Finish, type Layout, type PromptForm, type PromptVars, type Style, type Wear,
 } from "./promptForm";
-import type { PreviewShape } from "./components/MaterialViewport";
+import type { FlatReason, PreviewShape } from "./components/MaterialViewport";
 import "./batch.css";
 
 const MaterialViewport = lazy(() => import("./components/MaterialViewport"));
@@ -66,6 +66,11 @@ const builtInSources = new Set([...samples, ...cases].map(item => item.source));
 const emptyMaps: Partial<Record<MapId, string>> = {};
 // How a file is named in what the workbench says about it.
 const fileLabels: Record<TextureFile, string> = { edited: "改图结果", ...Object.fromEntries(maps.map(map => [map.id, map.label])) as Record<MapId, string> };
+// Why the model controls are dimmed, shown over them while the 3D view stands in with its flat image.
+const flatReasons = {
+  webgl: "这个浏览器打不开 3D 预览，现在显示的是平面图：模型、重复和重置视角都不起作用",
+  image: "这张贴图没能加载出来，现在显示的是平面图：模型、重复和重置视角都不起作用",
+};
 type Surface = "auto" | "original" | "edited" | MapId;
 type ViewMode = "material" | "single" | "tiled";
 type ImageView = { id: Exclude<Surface, "auto">; label: string; url?: string | null };
@@ -394,6 +399,8 @@ export default function BatchApp() {
   const [shape, setShape] = useState<PreviewShape>("cylinder");
   const [repeat, setRepeat] = useState(1);
   const [reset, setReset] = useState(0);
+  // The 3D view is showing its flat image in place of the model, and why; null while the model itself is shown.
+  const [flatModel, setFlatModel] = useState<FlatReason | null>(null);
   const [hinted, setHinted] = useState(false);
   const [library, setLibrary] = useState(false);
   // The instruction is typed in two parts: the main box and the variables under it. `prompt` is the sentence they make.
@@ -978,7 +985,7 @@ export default function BatchApp() {
                           key={label} color={materialColor} hideColor={false} normal={wornMaps.normal}
                           height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
-                          shape={shape} repeat={repeat} reset={reset} label={label}
+                          shape={shape} repeat={repeat} reset={reset} label={label} onFlat={setFlatModel}
                         />
                       </Suspense>
                     </> : current.url && <Preview key={current.url} url={current.url} label={current.label} tiled={viewMode === "tiled"} />}
@@ -1007,16 +1014,18 @@ export default function BatchApp() {
                       </div>}
                     </div>
                     {viewMode === "material" && (
-                      <div className="stage-tools">
+                      <div className={flatModel ? "stage-tools is-flat" : "stage-tools"} title={flatModel ? flatReasons[flatModel] : undefined}>
                         <label htmlFor="preview-shape">模型</label>
-                        <select id="preview-shape" value={shape} onChange={event => setShape(event.target.value as PreviewShape)}>
+                        <select id="preview-shape" value={shape} disabled={Boolean(flatModel)} onChange={event => setShape(event.target.value as PreviewShape)}>
                           <option value="cylinder">圆柱</option><option value="sphere">球体</option><option value="tile">板材</option>
                         </select>
                         <span className="tools-divider" aria-hidden="true" />
                         <label htmlFor="preview-repeat">重复</label>
-                        <input id="preview-repeat" type="range" min="1" max="4" step="1" value={repeat} onChange={event => setRepeat(Number(event.target.value))} />
+                        <input id="preview-repeat" type="range" min="1" max="4" step="1" value={repeat} disabled={Boolean(flatModel)}
+                          title="贴图在模型上重复几次，用来检查接缝" onChange={event => setRepeat(Number(event.target.value))} />
                         <output htmlFor="preview-repeat">{repeat}×</output>
-                        <button type="button" className="icon-action" aria-label="重置视角" title="重置视角" onClick={() => setReset(reset + 1)}><RotateCcw size={15} /></button>
+                        <button type="button" className="icon-action" aria-label="重置视角" title="重置视角" disabled={Boolean(flatModel)}
+                          onClick={() => setReset(reset + 1)}><RotateCcw size={15} /></button>
                       </div>
                     )}
                     <div className="dock-actions">

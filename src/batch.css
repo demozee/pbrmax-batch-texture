@@ -181,6 +181,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .stage-tools select { background:#2c2c2c; color:#fff; border-radius:6px; padding:6px; font-size:12px; }
 .stage-tools input { width:clamp(54px,6vw,115px); height:14px; accent-color:#eee; }
 .stage-tools output { min-width: 17px; text-align: center; color: #cdcdcd; font: 10px var(--studio-mono); }
+/* A control that cannot do anything at the moment is dimmed, and the whole group carries the reason, so the
+   explanation also shows over the dimmed controls themselves. */
+.stage-tools :disabled { cursor:not-allowed; opacity:.45; }
+.stage-tools.is-flat > * { pointer-events:none; }
 .tools-divider { display:none; }
 .icon-action { display: grid; width: 23px; height: 23px; border-radius: 5px; place-items: center; color: #bebebe; }
 .icon-action:hover { color: #e8e8e8; background: #363636; }

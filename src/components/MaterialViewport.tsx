@@ -10,6 +10,8 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 export type PreviewShape = "cylinder" | "sphere" | "tile";
+// Why the model gave way to the flat image: the browser cannot draw it, or the colour would not load.
+export type FlatReason = "webgl" | "image";
 
 type ViewportProps = {
   color: string;
@@ -23,6 +25,9 @@ type ViewportProps = {
   repeat: number;
   reset: number;
   label: string;
+  // Told when the model gives way to the flat image and when it is back, since the model controls do nothing
+  // in between.
+  onFlat?: (reason: FlatReason | null) => void;
 };
 
 type Engine = {
@@ -117,7 +122,7 @@ function clearMesh(engine: Engine) {
 }
 
 export default function MaterialViewport({
-  color, hideColor, normal, height, roughness, ao, normalY, shape, repeat, reset, label,
+  color, hideColor, normal, height, roughness, ao, normalY, shape, repeat, reset, label, onFlat,
 }: ViewportProps) {
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null);
@@ -127,6 +132,7 @@ export default function MaterialViewport({
   const [fallback, setFallback] = useState(false);
   // A colour that failed to load is not held against the next one.
   useEffect(() => setFallback(false), [color]);
+  useEffect(() => { onFlat?.(noWebgl ? "webgl" : fallback ? "image" : null); }, [noWebgl, fallback, onFlat]);
 
   useEffect(() => {
     const host = container.current;
@@ -265,6 +271,9 @@ export default function MaterialViewport({
       const previous = state.material[slot];
       state.material[slot] = texture;
       if (previous && retired.delete(previous)) previous.dispose();
+      // Always what is on the model now, so repeating reaches these very textures and the next load knows
+      // what to retire.
+      state.textures = materialSlots.flatMap(name => state.material[name] ? [state.material[name]] : []);
     };
     state.material.visible = hideColor;
     state.material.needsUpdate = true;
@@ -303,7 +312,6 @@ export default function MaterialViewport({
     return () => {
       // What is on the material stays there for the next load to replace.
       alive = false;
-      state.textures = materialSlots.flatMap(slot => state.material[slot] ? [state.material[slot]] : []);
     };
   }, [color, hideColor, normal, height, roughness, ao, normalY]);
 
