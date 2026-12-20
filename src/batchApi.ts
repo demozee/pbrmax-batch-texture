@@ -60,6 +60,9 @@ export interface Project {
   // starts from, null for the first.
   version: number;
   parent: { projectId: string; version: number; name: string; file: "edited" | "original" } | null;
+  // The id of the material's first version, under which all of its versions are listed. Absent on a record from
+  // before versions were grouped this way, where the project's own id stands in for it.
+  material?: string;
 }
 
 // What 整套 PBR needs from ComfyUI; null in demo mode, where maps are generated locally.

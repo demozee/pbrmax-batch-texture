@@ -125,23 +125,11 @@ function projectBadge(project: Project) {
   return project.active ? "active" : project.failed ? "failed" : "done";
 }
 
-// The versions of one material, oldest first: the first one and everything made from any of them. A version
-// whose parent is gone counts as the first.
+// The versions of one material, oldest first. They are told apart by the id of the first one, which every version
+// keeps, so the material stays one group when a version in the middle is deleted.
 function materialVersions(open: Project, all: Project[]) {
-  const byId = new Map(all.map(project => [project.id, project]));
-  let first = open;
-  for (let step = 0; step < all.length; step++) {
-    const up = first.parent && byId.get(first.parent.projectId);
-    if (!up || up === first) break;
-    first = up;
-  }
-  const found = [first];
-  for (let index = 0; index < found.length; index++) {
-    for (const project of all) {
-      if (project !== first && project.parent?.projectId === found[index].id && !found.includes(project)) found.push(project);
-    }
-  }
-  return found.sort((a, b) => a.createdAt - b.createdAt);
+  const material = open.material ?? open.id;
+  return all.filter(project => (project.material ?? project.id) === material).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function Preview({ url, label, tiled }: { url: string; label: string; tiled: boolean }) {
@@ -342,24 +330,39 @@ type VersionRow = {
 };
 
 // The versions of one material, newest first, the way the layers of an image are listed, with the picture they
-// were all made from at the bottom. A click shows a version; taking one onto 输入贴图 starts the next from it.
-function VersionsPanel({ rows, openId, onClose, onOpen, onDrag, onContinue }: {
-  rows: VersionRow[]; openId: string; onClose: () => void; onOpen: (id: string) => void;
+// were all made from at the bottom. A click shows a version; taking one onto 输入贴图 starts the next from it;
+// a right-click offers its ZIP and its removal.
+function VersionsPanel({ rows, openId, confirming, menuKey, onClose, onOpen, onDrag, onContinue, onMenu, onCancel, onRemove }: {
+  rows: VersionRow[]; openId: string; confirming: string; menuKey: string; onClose: () => void; onOpen: (id: string) => void;
   onDrag: (event: ReactDragEvent<HTMLElement> | null, row: VersionRow | null) => void; onContinue: (row: VersionRow) => void;
+  onMenu: (row: VersionRow, x: number, y: number) => void; onCancel: () => void; onRemove: (row: VersionRow) => void;
 }) {
   return (
     <aside className="versions-panel" aria-label="版本">
       <div className="versions-head">
-        <Layers3 size={14} /><h2>版本</h2><span>{Math.max(rows.length - 1, 0)}</span>
+        <Layers3 size={14} /><h2>版本</h2><span>{rows.filter(row => row.key !== "origin").length}</span>
         <button type="button" className="icon-action" aria-label="收起版本" title="收起" onClick={onClose}><X size={14} /></button>
       </div>
       <p className="versions-hint">把一版拖到左边的「输入贴图」，就能在它的基础上接着改</p>
       <ul className="version-list">
         {rows.map(row => {
-          const current = row.key !== "origin" && row.project.id === openId;
+          const origin = row.key === "origin";
+          const current = !origin && row.project.id === openId;
+          // Removal is asked about in the row itself, the way it is on a project card.
+          if (confirming === row.key) return <li key={row.key} className="version-row is-confirming">
+            <span className="version-confirm-text">删除{row.title}？</span>
+            <span className="version-confirm-actions">
+              <button type="button" className="batch-button quiet" autoFocus onClick={onCancel}>取消</button>
+              <button type="button" className="batch-button danger" onClick={() => onRemove(row)}><Trash2 size={13} /> 删除</button>
+            </span>
+          </li>;
           const fromOrigin = row.drag.file === "original";
-          return <li key={row.key} className={current ? "version-row is-current" : "version-row"} draggable
-            onDragStart={event => onDrag(event, row)} onDragEnd={() => onDrag(null, null)}>
+          // The row its menu is about keeps the look of a hovered one: the menu covers the pointer, which would
+          // otherwise leave it unclear which version the menu is for.
+          const target = row.key === menuKey;
+          return <li key={row.key} className={`${current ? "version-row is-current" : "version-row"}${target ? " is-target" : ""}`} draggable
+            onDragStart={event => onDrag(event, row)} onDragEnd={() => onDrag(null, null)}
+            onContextMenu={origin ? undefined : event => { event.preventDefault(); onMenu(row, event.clientX, event.clientY); }}>
             <button type="button" className="version-pick" aria-pressed={current} title={current ? undefined : `查看${row.title}`}
               onClick={() => { if (!current) onOpen(row.project.id); }}>
               {row.image && <img src={row.image} alt="" />}
@@ -490,6 +493,10 @@ export default function BatchApp() {
   // What is being taken onto 输入贴图 from the versions panel or the toolbar, and what the zone says while it hovers.
   const versionDrag = useRef<VersionDrag | null>(null);
   const [dragLabel, setDragLabel] = useState("");
+  // The right-click menu of a version, and the version whose removal is being asked about in its row.
+  const [versionMenu, setVersionMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const versionMenuRef = useRef<HTMLDivElement>(null);
+  const [confirmVersion, setConfirmVersion] = useState("");
   // The versions panel shows itself once a version can be continued from, until the user puts it away; that
   // choice is remembered.
   const [versionsChoice, setVersionsChoice] = useState<"" | "open" | "closed">(() => {
@@ -509,6 +516,27 @@ export default function BatchApp() {
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
   }, []);
+  // The menu is placed by hand, so it goes when the page moves under it. Its first item takes the focus when it
+  // opens, so the keyboard works from there; Esc closes it whatever has the focus, before that acts on the key.
+  useEffect(() => {
+    if (!versionMenu) return;
+    const close = () => setVersionMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey, true);
+    versionMenuRef.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [versionMenu]);
   const [note, setNote] = useState<Note | "">("");
   const setNotice = (text: string) => setNote(text ? { text } : "");
   const [errors, setErrors] = useState<string[]>([]);
@@ -841,9 +869,11 @@ export default function BatchApp() {
     if (id === "edited" && edited) return take("edited", `第 ${open.version} 版的改图结果`);
     return {};
   }
-  // The versions of the open material, newest first, with the picture they were all made from at the bottom.
+  // The versions of the open material, newest first, with the picture they were all made from at the bottom. Each
+  // version carries the picture it started from: the imported one for the first version and for anything made from
+  // that, an earlier result otherwise. So the row goes once the versions left all start from a result.
   const material = open ? materialVersions(open, projects) : [];
-  const firstVersion = material[0];
+  const firstVersion = material[0] && (!material[0].parent || material[0].parent.file === "original") ? material[0] : null;
   const originTask = firstVersion ? jobs.find(task => task.projectId === firstVersion.id) : undefined;
   const versionRows: VersionRow[] = [
     ...[...material].reverse().map(project => ({
@@ -865,6 +895,8 @@ export default function BatchApp() {
   // Which version this one starts from, and whether that one is still there to go back to.
   const parent = open?.parent ?? null;
   const parentExists = Boolean(parent) && projects.some(project => project.id === parent?.projectId);
+  // The version the right-click menu belongs to, if it is open.
+  const menuRow = versionMenu ? versionRows.find(row => row.key === versionMenu.key) ?? null : null;
 
   // A thumbnail says what is shown: what the model wears in the 3D view, or which image the flat views show. It
   // never changes the view; the tabs above do that (2026-12-20 按用户要求改，原来点数据图会切到单张).
@@ -914,6 +946,30 @@ export default function BatchApp() {
     setProjects(previous => previous.filter(item => item.id !== id));
     setJobs(previous => previous.filter(task => task.projectId !== id));
     if (closeIfOpen && openIdRef.current === id) { setOpenId(""); setSelectedId(""); setNotice(""); }
+  }
+
+  // A version's menu opens where the pointer is, kept inside the window.
+  function openVersionMenu(row: VersionRow, x: number, y: number) {
+    setConfirmVersion("");
+    setVersionMenu({ key: row.key, x: Math.max(8, Math.min(x, window.innerWidth - 148)), y: Math.max(8, Math.min(y, window.innerHeight - 86)) });
+  }
+
+  // A version removed from the panel goes the way a project does, into trash/. When it was the one open, the
+  // newest one left of the same material takes its place.
+  async function removeVersion(row: VersionRow) {
+    setConfirmVersion("");
+    const wasOpen = row.project.id === openIdRef.current;
+    const left = versionRows.filter(item => item.key !== "origin" && item.key !== row.key);
+    try {
+      await deleteProject(row.project.id, false);
+      if (wasOpen) {
+        if (left.length) openProject(left[0].project.id);
+        else { setOpenId(""); setSelectedId(""); setNote(""); }
+      }
+      setNotice(`已删除${row.title}，贴图和结果移到了数据目录的 trash 文件夹`);
+    } catch (error) {
+      setErrors([errorText(error)]);
+    }
   }
 
   // A texture leaves an unstarted project; the project itself goes when that was its last one.
@@ -968,7 +1024,7 @@ export default function BatchApp() {
           </div>
           {/* A version of a material says which one it starts from, with a way back to that one. */}
           {open && (parent || material.length > 1) && <p className="lineage">
-            <span>{parent ? `第 ${open.version} 版 · 起点是${parent.file === "original" ? "原图" : `第 ${parent.version} 版的改图结果`}` : `第 ${open.version} 版`}</span>
+            <span>{parent ? `第 ${open.version} 版 · 起点是${parent.file === "original" ? "原图" : `第 ${parent.version} 版的改图结果${parentExists ? "" : "（那一版已删除）"}`}` : `第 ${open.version} 版`}</span>
             {parent && parentExists && parent.file === "edited" && <button type="button" className="text-action" onClick={() => openProject(parent.projectId)}>查看第 {parent.version} 版</button>}
           </p>}
           <div className="inspector-scroll">
@@ -1211,9 +1267,33 @@ export default function BatchApp() {
                         onClick={() => void action("正在重试", async () => record(await batchApi.retry(selected.id)))}><RotateCcw size={15} /> 重试任务</button>}
                     </div>
                   </div>
-                  {versionsShown && <VersionsPanel rows={versionRows} openId={openId} onClose={() => setVersionsChoice("closed")}
-                    onOpen={id => openProject(id)} onContinue={row => void deriveVersion(row.drag)}
-                    onDrag={(event, row) => startVersionDrag(event, row ? row.drag : null)} />}
+                  {versionsShown && <VersionsPanel rows={versionRows} openId={openId} confirming={confirmVersion} menuKey={versionMenu?.key ?? ""}
+                    onClose={() => setVersionsChoice("closed")} onOpen={id => openProject(id)} onContinue={row => void deriveVersion(row.drag)}
+                    onDrag={(event, row) => startVersionDrag(event, row ? row.drag : null)}
+                    onMenu={openVersionMenu} onCancel={() => setConfirmVersion("")} onRemove={row => void removeVersion(row)} />}
+                  {/* The menu sits outside the panel, whose blur would otherwise hold it in place. */}
+                  {menuRow && versionMenu && <>
+                    <div className="version-menu-backdrop" onPointerDown={() => setVersionMenu(null)}
+                      onContextMenu={event => { event.preventDefault(); setVersionMenu(null); }} />
+                    <div ref={versionMenuRef} className="version-menu" role="menu" aria-label={`${menuRow.title}的操作`}
+                      style={{ left: versionMenu.x, top: versionMenu.y }}
+                      onKeyDown={event => {
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        event.preventDefault();
+                        const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)")];
+                        const step = event.key === "ArrowDown" ? 1 : -1;
+                        items[(items.indexOf(document.activeElement as HTMLElement) + step + items.length) % items.length]?.focus();
+                      }}>
+                      {menuRow.project.downloadUrl
+                        ? <a role="menuitem" className="version-menu-item" href={menuRow.project.downloadUrl} onClick={() => setVersionMenu(null)}>
+                          <ArrowDownToLine size={13} /> 导出 ZIP</a>
+                        : <button type="button" role="menuitem" className="version-menu-item" disabled title="这一版还没有生成结果">
+                          <ArrowDownToLine size={13} /> 导出 ZIP</button>}
+                      <button type="button" role="menuitem" className="version-menu-item danger" disabled={menuRow.project.active > 0}
+                        title={menuRow.project.active > 0 ? "处理中，完成后再删除" : undefined}
+                        onClick={() => { setConfirmVersion(menuRow.key); setVersionMenu(null); }}><Trash2 size={13} /> 删除</button>
+                    </div>
+                  </>}
                 </>
               )}
             </section>

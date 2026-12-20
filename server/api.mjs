@@ -295,23 +295,11 @@ export function createBatchApi(env = process.env) {
     return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
   }
 
-  // The versions of one material: the first one and everything made from any of them, in the order they were
-  // made. A version whose parent is gone counts as the first.
+  // The versions of one material, in the order they were made. They are told apart by the id of the first one,
+  // which every version keeps, so the material stays one group when a version in the middle is deleted.
   function materialVersions(project) {
-    const byId = new Map(projects.map(item => [item.id, item]));
-    let first = project;
-    for (let step = 0; step < projects.length; step++) {
-      const up = first.parent && byId.get(first.parent.projectId);
-      if (!up || up === first) break;
-      first = up;
-    }
-    const all = [first];
-    for (let index = 0; index < all.length; index++) {
-      for (const child of projects) {
-        if (child !== first && child.parent?.projectId === all[index].id && !all.includes(child)) all.push(child);
-      }
-    }
-    return all;
+    const material = project.material ?? project.id;
+    return projects.filter(item => (item.material ?? item.id) === material).toSorted((a, b) => a.createdAt - b.createdAt);
   }
 
   // A new version of a material: what an earlier version made becomes the input of a project of its own, so
@@ -333,7 +321,7 @@ export function createBatchApi(env = process.env) {
     const created = newProject({
       name: `${base.slice(0, 60 - suffix.length)}${suffix}`,
       outputMode: "pbr",
-      version,
+      version, material: project.material ?? project.id,
       parent: { projectId: project.id, version: project.version ?? 1, name: project.name, file },
     });
     for (const source of sources) {
@@ -427,6 +415,8 @@ export function createBatchApi(env = process.env) {
       fields: project.fields ?? null,
       // Versions are numbered in the order they were made; parent says which version this one starts from.
       version: project.version ?? 1, parent: project.parent ?? null,
+      // The id of the material's first version, under which all of its versions are listed.
+      material: project.material ?? project.id,
       createdAt: project.createdAt, total: own.length, completed, failed: count("failed"),
       drafts: count("draft"),
       // Started once any texture has left the draft state; the instruction is fixed from then on.
@@ -535,6 +525,21 @@ export function createBatchApi(env = process.env) {
     task.projectId = project.id;
   }
   if (orphans.length) save();
+  // Versions made before they carried the id of their material get it by following their parents as far as
+  // those go; one whose parents are all gone is a material of its own.
+  let carried = false;
+  for (const project of projects) {
+    if (project.material || !project.parent) continue;
+    let top = project;
+    for (let step = 0; step < projects.length && top.parent; step++) {
+      const up = projects.find(item => item.id === top.parent.projectId);
+      if (!up) break;
+      top = up;
+    }
+    project.material = top.material ?? top.id;
+    carried = true;
+  }
+  if (carried) save();
   // A project without textures has nothing to show or download; earlier versions could leave such empty ones behind.
   for (const project of projects.filter(item => !tasks.some(task => task.projectId === item.id))) dropProject(project.id);
 
