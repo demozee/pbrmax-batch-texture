@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { createProviders } from "./providers.mjs";
 import { demoEdit, demoMaps } from "./demo.mjs";
 import { alignToSource } from "./align.mjs";
+import { exportNames, isoTime, mapName, product, projectToken, resolutionLabel, safeName, timeToken, uniqueName } from "./naming.mjs";
 
 const types = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
 const maxImageBytes = 20 * 1024 * 1024;
@@ -126,26 +127,6 @@ function readZipImage(entry, limit) {
     stream.on("error", () => reject(new HttpError(422, "ZIP 内的图片无法解压")));
     stream.resume();
   });
-}
-
-function safeName(name) {
-  return name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}._ -]+/gu, "_")
-    .replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "texture";
-}
-
-// A project's name as the name of its folder in a download. Unlike safeName it keeps every dot, since a project
-// name has no extension to cut, and the · that separates a version from its material's name stays too.
-function folderName(name) {
-  return name.replace(/[^\p{L}\p{N}._ ·-]+/gu, "_").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "project";
-}
-
-// Two projects can carry one name (it is the time of import until it is changed), so the later one is numbered,
-// the way a second file of one name is when it is copied into a folder.
-function uniqueFolderName(name, taken) {
-  let candidate = name;
-  for (let count = 2; taken.has(candidate); count++) candidate = `${name} (${count})`;
-  taken.add(candidate);
-  return candidate;
 }
 
 // The instruction as the form held it: the main box and the variables chosen under it. It is kept with a project
@@ -560,30 +541,30 @@ export function createBatchApi(env = process.env) {
   // A project without textures has nothing to show or download; earlier versions could leave such empty ones behind.
   for (const project of projects.filter(item => !tasks.some(task => task.projectId === item.id))) dropProject(project.id);
 
-  // What the folder of one finished texture holds in a download: the edited picture, the maps its output mode
-  // ships, and the note on where it all came from.
-  function textureFolder(folder, task) {
-    // 沿用原贴图 and 混合 PBR ship what the package came with, including maps outside the five the workbench previews.
-    const fromPackage = task.outputMode === "reuse-maps" || task.outputMode === "hybrid";
-    const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
-      .filter(map => existsSync(taskPath(task, `${map}.png`)));
-    const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
-    folder.file("edited.png", createReadStream(imageFile(task, "edited").file));
-    for (const map of outputMaps) folder.file(`${map}.png`, createReadStream(imageFile(task, map).file));
-    const project = projects.find(item => item.id === task.projectId);
-    const previous = project?.parent ? `第 ${project.parent.version} 版` : "";
-    folder.file("material.json", JSON.stringify({
-      sourceFile: task.name,
-      sourceUrl: task.sourceUrl || null,
-      sourceLicense: Object.hasOwn(task, "sourceLicense") ? task.sourceLicense
-        : task.licenseConfirmation === "provided-by-importer" ? "CC0-1.0" : null,
-      ...(task.sourceArchive ? { sourceArchive: task.sourceArchive, archiveEntry: task.archiveEntry } : {}),
-      licenseConfirmation: task.licenseConfirmation,
+  // How sharp says how many bits one channel of a pixel holds.
+  const bitDepths = { uchar: 8, ushort: 16, float: 32 };
+
+  // What a download says about its material: the workbench's own account of it — what it is, when it was made,
+  // what files it holds and how they were made. Where the texture came from is no part of it: no marketplace, no
+  // licence, no source file.
+  function materialNote(task, project, names, outputMaps, resolution, files) {
+    const previous = project?.parent ? project.parent.version : 0;
+    return {
+      product, format: "pbrmax-material", formatVersion: 1,
+      // The material's name, and its project's, as the file and folder names carry them.
+      name: names.material, ...(project ? { project: names.project } : {}),
+      createdAt: isoTime(project?.createdAt ?? task.createdAt),
+      resolution,
+      // Every file of the folder by what it is, with the name it has there.
+      files,
+      // The maps the output mode ships; edited is the picture they were read off.
+      maps: outputMaps,
       prompt: task.prompt,
       mode: task.mode,
       outputMode: task.outputMode ?? "pbr",
-      // Which version of its material this texture is, and the version it was made from when it is not the first.
-      ...(project?.version ? { version: project.version, ...(previous ? { previousVersion: previous } : {}) } : {}),
+      // Which version of its material this texture is — 1 for the first — and the version it was made from when
+      // it is not the first.
+      ...(project ? { version: project.version ?? 1, ...(previous ? { previousVersion: previous } : {}) } : {}),
       imageEditor: task.mode === "demo" ? "local-demo" : task.model,
       ...(task.editor ? { imageProvider: task.editor } : {}),
       mapGenerator: !outputMaps.length ? null
@@ -597,43 +578,88 @@ export function createBatchApi(env = process.env) {
       ...(task.alignment ? { editAlignment: {
         verticalStretch: Number(task.alignment.stretch.toFixed(5)),
         structureCorrelation: Number(task.alignment.correlation.toFixed(3)) } } : {}),
-      maps: outputMaps,
-      // The files the user sent back in place of what the run produced: edited.png and/or maps.
+      // The files the user sent back in place of what the run produced: edited and/or maps.
       ...(Object.keys(task.custom ?? {}).length ? { replacedFiles: Object.keys(task.custom) } : {}),
-    }, null, 2));
+    };
+  }
+
+  // What the folder of one finished texture holds in a download: its files under their full names, and
+  // material.json beside them. `taken` keeps the folders of one ZIP apart. Returns what the texture is called.
+  async function textureFolder(zip, task, project, taken) {
+    // 沿用原贴图 and 混合 PBR ship what the package came with, including maps outside the five the workbench previews.
+    const fromPackage = task.outputMode === "reuse-maps" || task.outputMode === "hybrid";
+    const keptMaps = [...new Set([...mapIds, ...Object.keys(task.sourceMaps ?? {})])]
+      .filter(map => existsSync(taskPath(task, `${map}.png`)));
+    const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
+    const ids = ["edited", ...outputMaps];
+    // Size and depth are read from the files themselves, so that the names and the note tell what is really there.
+    const pictures = {};
+    for (const id of ids) {
+      pictures[id] = await sharp(imageFile(task, id).file).metadata().catch(() => null);
+    }
+    const size = pictures.edited ?? Object.values(pictures).find(Boolean);
+    const width = size?.width ?? task.width, height = size?.height ?? task.height;
+    const names = exportNames(task, project, width, height);
+    const folder = zip.folder(uniqueName(names.base, taken));
+    const files = {};
+    for (const id of ids) {
+      const info = pictures[id];
+      files[id] = {
+        file: `${names.zip}_${mapName(id)}.png`,
+        // The colour pictures are saved as they are seen; the data maps hold their values as they are.
+        colorSpace: ["edited", "basecolor"].includes(id) ? "sRGB" : "linear",
+        ...(info ? { width: info.width, height: info.height, bitDepth: bitDepths[info.depth] ?? null } : {}),
+      };
+      folder.file(files[id].file, createReadStream(imageFile(task, id).file));
+    }
+    const resolution = { width, height, label: resolutionLabel(width, height) };
+    folder.file("material.json", JSON.stringify(materialNote(task, project, names, outputMaps, resolution, files), null, 2));
+    return names;
+  }
+
+  // The name of a download: an ASCII one first for clients that ignore the encoded form, then the name as it is.
+  function attachment(name) {
+    const ascii = name.replace(/[^\x20-\x7e]+/g, "").replace(/_+/g, "_");
+    return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
   }
 
   // The ZIP goes out as it is read, file by file; `entry` names the download without its .zip.
   function sendZip(res, zip, entry) {
-    res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${entry}.zip"` });
+    res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": attachment(`${entry}.zip`) });
     const stream = zip.generateNodeStream({ streamFiles: true });
     stream.on("error", error => res.destroy(error));
     res.on("close", () => stream.destroy());
     stream.pipe(res);
   }
 
-  // Finished textures in one ZIP, a folder of its own for each.
-  async function download(res, jobs, prefix = "pbrmax-materials") {
+  // Finished textures in one ZIP, a folder of its own for each. One texture is downloaded under its own name;
+  // several under `prefix`.
+  async function download(res, jobs, prefix = `${product}_Materials_${timeToken(Date.now())}`) {
     if (!jobs.length) throw new HttpError(409, "没有可打包的已完成贴图");
     const zip = new JSZip();
-    for (const task of jobs) textureFolder(zip.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`), task);
-    sendZip(res, zip, jobs.length === 1 ? `pbrmax-${jobs[0].id.slice(0, 8)}` : prefix);
+    const taken = new Set();
+    let names = null;
+    for (const task of jobs) {
+      names = await textureFolder(zip, task, projects.find(item => item.id === task.projectId), taken);
+    }
+    sendZip(res, zip, jobs.length === 1 ? names.zip : prefix);
   }
 
-  // Chosen projects in one ZIP, in the order they were chosen: a folder named after each project, holding what
-  // the project's own download holds. A project without a finished texture has nothing to give and is left out.
+  // Chosen projects in one ZIP, in the order they were chosen: a folder of each project's own, holding what the
+  // project's own download holds. A project without a finished texture has nothing to give and is left out.
   async function downloadProjects(res, chosen) {
     const ready = chosen.filter(item => tasks.some(task => task.projectId === item.id && task.status === "completed"));
     if (!ready.length) throw new HttpError(409, chosen.length ? "所选的项目还没有生成结果" : "项目不存在");
     const zip = new JSZip();
     const taken = new Set();
     for (const project of ready) {
-      const folder = zip.folder(uniqueFolderName(folderName(project.name), taken));
+      const folder = zip.folder(uniqueName(projectToken(project), taken));
+      const inside = new Set();
       for (const task of tasks.filter(item => item.projectId === project.id && item.status === "completed")) {
-        textureFolder(folder.folder(`${safeName(task.name)}_${task.id.slice(0, 8)}`), task);
+        await textureFolder(folder, task, project, inside);
       }
     }
-    sendZip(res, zip, `pbrmax-projects-${ready.length}`);
+    sendZip(res, zip, `${product}_Projects_${ready.length}_${timeToken(Date.now())}`);
   }
 
   return async function batchApi(req, res, next) {
@@ -680,8 +706,8 @@ export function createBatchApi(env = process.env) {
         const project = projects.find(item => item.id === projectRoute[1]);
         if (!project) throw new HttpError(404, "项目不存在");
         if (method !== "GET") throw new HttpError(404, "请求不存在");
-        return await download(res, tasks.filter(task => task.projectId === project.id && task.status === "completed"),
-          `pbrmax-project-${project.id.slice(0, 8)}`);
+        // A project of one finished texture is downloaded under that texture's name, as `download` decides.
+        return await download(res, tasks.filter(task => task.projectId === project.id && task.status === "completed"), projectToken(project));
       }
       // The next version of a material starts from what this one made: its edited picture by default, or the
       // source picture to make the first version again with another instruction.
@@ -851,11 +877,13 @@ export function createBatchApi(env = process.env) {
         if (method === "GET") {
           const { file, format } = imageFile(task, name);
           if (!existsSync(file)) throw new HttpError(404, "文件不存在");
-          // An ASCII name first for clients that ignore the encoded form, then the name as it is.
-          const fileName = `${safeName(task.name)}_${name}.${format}`;
+          // It goes out under the name it has in the material's download, which is sized after the edited picture.
+          const size = await sharp(imageFile(task, "edited").file).metadata().catch(() => null);
+          const names = exportNames(task, projects.find(item => item.id === task.projectId), size?.width ?? task.width, size?.height ?? task.height);
+          const fileName = `${names.zip}_${mapName(name)}.${format}`;
           res.writeHead(200, {
             "Content-Type": types[format], "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
-            "Content-Disposition": `attachment; filename="${fileName.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+            "Content-Disposition": attachment(fileName),
           });
           const stream = createReadStream(file);
           stream.on("error", error => res.destroy(error));
