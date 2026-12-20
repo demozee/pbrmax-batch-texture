@@ -63,15 +63,20 @@ export function composePrompt(text: string, vars: PromptVars): string {
   const subject = clean(text);
   const color = clean(vars.color);
   const layoutText = clean(vars.layoutText);
-  return [
-    subject ? (saysHow.test(subject) ? subject : `把这张贴图的材质改成${subject}`) : "材质保持不变",
+  const clauses = [
     color && `颜色改为${color}`,
     vars.style && styleWords[vars.style],
     vars.finish && finishWords[vars.finish],
     vars.wear && wearWords[vars.wear],
     vars.dirt.length && dirtOptions.filter(option => vars.dirt.includes(option.id)).map(option => dirtWords[option.id]).join("，"),
     vars.layout === "keep" ? layoutKeep : vars.layout === "custom" && layoutText ? `排布和尺度：${layoutText}` : "",
-  ].filter(Boolean).join("，");
+  ].filter(Boolean);
+  // Nothing typed and nothing chosen is no instruction at all, so the project cannot start by accident.
+  if (!subject && !clauses.length) return "";
+  return [
+    subject ? (saysHow.test(subject) ? subject : `把这张贴图的材质改成${subject}`) : "材质保持不变",
+    ...clauses,
+  ].join("，");
 }
 
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | "" => (allowed as readonly string[]).includes(value as string) ? value as T : "";

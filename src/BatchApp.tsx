@@ -603,8 +603,10 @@ export default function BatchApp() {
   const open = projects.find(project => project.id === openId);
   const projectTasks = open ? jobs.filter(task => task.projectId === open.id) : [];
   const drafts = projectTasks.filter(task => task.status === "draft");
-  // 沿用原贴图 and 混合 PBR only make sense for textures that arrived with the rest of their package.
+  // 沿用原贴图 and 混合 PBR only make sense for textures that arrived with the rest of their package. They are shown
+  // only then, or for a project that ran with one of them (2026-12-20 按用户要求改，原来一直在，不可用时置灰).
   const canReuse = drafts.some(task => Boolean(task.sourceMaps?.length));
+  const reuseOffered = canReuse || outputMode === "reuse-maps" || outputMode === "hybrid";
   // They are only offered while a queued texture has maps; fall back to 整套 PBR once none does. A project that has
   // run keeps the mode it ran with, even though it no longer has a queued texture to tell.
   useEffect(() => {
@@ -633,11 +635,12 @@ export default function BatchApp() {
     if (open.outputMode) setOutputMode(open.outputMode);
   }, [open?.id]);
   // …and saved as it is typed, so it is still there when the project is reopened. A project that has not chosen
-  // an output mode yet counts as agreeing with the form: merely looking at it must not write to it.
+  // an output mode yet counts as agreeing with the form: merely looking at it must not write to it. The sentence
+  // is made from the form, so the form alone decides whether anything changed.
   const savedForm = JSON.stringify(readForm(open?.fields, open?.prompt ?? ""));
   useEffect(() => {
     if (!open || open.started) return;
-    if (open.prompt === prompt && (open.outputMode === null || open.outputMode === outputMode) && savedForm === JSON.stringify(form)) return;
+    if ((open.outputMode === null || open.outputMode === outputMode) && savedForm === JSON.stringify(form)) return;
     const timer = setTimeout(() => {
       if (starting.current) return;
       batchApi.updateProject(open.id, { prompt, outputMode, fields: form })
@@ -838,12 +841,12 @@ export default function BatchApp() {
               <div className="compact-tabs output-tabs" role="group" aria-labelledby="output-mode-label">
                 <button type="button" aria-pressed={outputMode === "pbr"} disabled={started} onClick={() => setOutputMode("pbr")}>整套 PBR</button>
                 <button type="button" aria-pressed={outputMode === "edit-only"} disabled={started} onClick={() => setOutputMode("edit-only")}>仅改图</button>
-                <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started || !canReuse}
-                  title={canReuse ? undefined : "导入带完整贴图的 ZIP 后可用"}
-                  onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
-                <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started || !canReuse}
-                  title={canReuse ? undefined : "导入带完整贴图的 ZIP 后可用"}
-                  onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
+                {reuseOffered && <>
+                  <button type="button" aria-pressed={outputMode === "reuse-maps"} disabled={started}
+                    onClick={() => setOutputMode("reuse-maps")}>沿用原贴图</button>
+                  <button type="button" aria-pressed={outputMode === "hybrid"} disabled={started}
+                    onClick={() => setOutputMode("hybrid")}>混合 PBR</button>
+                </>}
               </div>
               <p className="processing-route">
                 {started ? "项目已经开始处理，指令和输出方式不能再修改。"
