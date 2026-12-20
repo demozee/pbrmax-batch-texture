@@ -88,7 +88,7 @@ COMFY_URL=http://127.0.0.1:8188
 
 - 一次可选择或拖入图片和 ZIP。支持静态 PNG、JPG、WebP，单图上限 20 MB 和 5000 万像素。ZIP 文件上限 100 MB，每包最多导入 60 张贴图，导入图片解压后合计上限 100 MB。
 - ZIP 中的 BaseColor、Albedo、Color 等底色图和普通图片会成为项目里的贴图，按名称识别出的法线、粗糙度、高度等通道不会各成一张贴图，而是原样留在所属底色图的目录里，供「沿用原贴图」使用。包内有部分图片读不出来时，可以继续处理已成功导入的图片。内置示例自带 CC0 许可，ZIP 名称和包内文件路径也会写入下载清单。
-- 预览区是一块无边框的 3D 画布，视图切换悬浮在右上角，贴图通道、模型、重复控件悬浮在底部。示例材质库从「输入贴图」右侧的「示例材质」进入，点一张卡片即可预览，也可以一次导入全部示例。3D 视图带环境反射、投影和地面网格，支持旋转和缩放材质，切换圆柱／球体／板材，以及调整纹理重复次数（贴图在模型上重复几次，用来看接缝，对任何贴图都生效）。3D 视图显示不了模型、退成平面图时（浏览器不支持，或这张图没加载出来），这几个控件置灰，鼠标停上去能看到原因。可切换单张或 2×2 平铺，并逐个查看已生成的贴图通道。点底部任何一个通道缩略图都留在当前视图：3D 下只换模型上显示的贴图，视角不变；平面视图下换成那张图。
+- 预览区是一块无边框的 3D 画布，视图切换悬浮在右上角，贴图通道、模型、重复和光照控件悬浮在底部。示例材质库从「输入贴图」右侧的「示例材质」进入，点一张卡片即可预览，也可以一次导入全部示例。3D 视图带环境反射、投影和地面网格，支持旋转和缩放材质，切换圆柱／球体／板材，以及调整纹理重复次数（贴图在模型上重复几次，用来看接缝，对任何贴图都生效）。工具条右端的 ☼ 可以换成晴天、阴天或夜晚的室外光，见下面的「换一种光看」。3D 视图显示不了模型、退成平面图时（浏览器不支持，或这张图没加载出来），这几个控件置灰，鼠标停上去能看到原因。可切换单张或 2×2 平铺，并逐个查看已生成的贴图通道。点底部任何一个通道缩略图都留在当前视图：3D 下只换模型上显示的贴图，视角不变；平面视图下换成那张图。
 - 修改指令应用于这个项目里的全部贴图。真实模式先请求图像 API 返回方形纹理（固定 2048×2048，非方图输入会被补全成方图而不是拉伸），再由 Tatami 运行生成贴图通道。平铺预览用于检查接缝，需要修边的输入可在编辑后重新导入。要使用 Nano Banana Pro，将 `GEMINI_MODEL` 设为供应商目录中对应的模型 ID，Google 官方 ID 为 `gemini-3-pro-image`。 [Nano Banana Pro 模型说明](https://aistudio.google.com/docs/models/gemini-3-pro-image)
 - PBR 任务的 ZIP 包含 `edited.png`、`basecolor.png`、`normal.png`、`height.png`、`roughness.png`、`ao.png` 和 `material.json`。沿用原贴图任务输出对回原尺寸的 `edited.png`、`basecolor.png` 和素材包原有的贴图通道（转成 PNG）。混合 PBR 任务输出对回原尺寸的 `edited.png`、素材包原有的贴图通道和重新生成的 `basecolor.png`、`roughness.png`，`material.json` 的 `mapGenerator` 为 `Comfy Tatami + source-package`，`generatedMaps` 和 `reusedMaps` 分别列出两部分。三种输出都支持按贴图或按项目下载。
 
@@ -112,6 +112,19 @@ COMFY_URL=http://127.0.0.1:8188
 - 在一版上点右键，可以「导出 ZIP」或「删除」。删除先在这一行里问一句，确认后才删，正在生成的版本不能删；删掉的版本和项目列表里删除的项目一样，移到数据目录的 `trash` 文件夹，不直接抹掉。删掉正开着的一版会切到剩下的最新一版。
 
 面板悬浮在画布上层，打开或收起时模型和图片都停在原位，不会左右跳动；挡住想看的地方时把它收起即可。面板会记住开合的选择；手机宽度下默认收起。
+
+## 换一种光看
+
+3D 视图默认用摄影棚的中性柔光。工具条右端的 ☼ 按钮可以换成室外的光，看贴图在真实环境里是什么样子：
+
+- **晴天 · 室外**：正午的直射光和蓝天，投影清楚，最容易看出凹凸和粗糙度的差别。
+- **阴天 · 室外**：柔和的漫射光，没有明显的投影，看颜色最准。
+- **夜晚 · 室外**：星空、远处的灯光和淡淡的月光，看贴图在夜里的样子。
+- **摄影棚**：原来的中性柔光。
+
+三种室外光各是一张全景天空图（HDRI），既照亮模型，也显示在模型后面。不想要背景时，把面板里的「显示环境背景」关掉，光照不变。选过的光会记住，下次打开还是这一种；某一张天空图加载不出来时会提示，并沿用原来的光照。
+
+天空图来自 [Poly Haven](https://polyhaven.com/hdris)，采用 CC0 1.0，可以自由使用和再分发： [Kloofendal 43d Clear](https://polyhaven.com/a/kloofendal_43d_clear) · [Kloofendal Overcast](https://polyhaven.com/a/kloofendal_overcast) · [Moonless Golf](https://polyhaven.com/a/moonless_golf)。每张是 1024×512 的 Radiance HDR（约 1.5 MB），放在 `public/hdri`，只在选到时加载一次。要增减或替换：把 `.hdr` 文件放进 `public/hdri`，在 `src/environments.ts` 里加一项，再运行 `node scripts/render-hdri-thumbs.mjs public/hdri` 生成面板里的小预览图。
 
 示例素材和案例原图来自 ambientCG，采用 CC0 1.0。 [Tiles 066](https://ambientcg.com/a/Tiles066) · [Fabric 030](https://ambientcg.com/a/Fabric030) · [Wood 051](https://ambientcg.com/a/Wood051) · [Roofing Tiles 012A](https://ambientcg.com/a/RoofingTiles012A) · [Metal 064](https://ambientcg.com/a/Metal064) · [许可](https://docs.ambientcg.com/license/)。案例的结果图是图像模型对这些原图的真实输出。案例页的材质球是同一批贴图用 `scripts/render-case-spheres.mjs` 离线渲染的图片，原图和结果用同样的光照渲染，表面的起伏由贴图的明暗推导，只用于展示。更换案例图后运行 `node scripts/render-case-spheres.mjs public/cases 名称=贴图路径` 重新渲染。
 

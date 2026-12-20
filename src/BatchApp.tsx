@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Ellipsis, Folders, Grid2X2,
-  House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles,
+  House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles, Sun,
   Trash2, Upload, X,
 } from "lucide-react";
 import { batchApi, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
+import { environments } from "./environments";
 import { cases, type Case } from "./cases";
 import {
   composePrompt, dirtOptions, finishOptions, layoutOptions, noVars, readForm, styleOptions, wearOptions,
@@ -158,6 +159,8 @@ function Preview({ url, label, tiled }: { url: string; label: string; tiled: boo
 type MapTool = { label: string; text: string; title: string; icon: ReactNode; run: () => void };
 // What a thumbnail of a finished texture offers beyond picking it.
 type FileActions = { replaced: boolean; busy: boolean; onDownload: () => void; onReplace: () => void; onRestore: () => void };
+// The window that lists the lights is this wide, so it can be lined up with the button that opens it.
+const ENVIRONMENT_MENU_WIDTH = 236;
 // How the thumbnail hands its file window over: it opens under the pointer, closes when the pointer or the focus
 // leaves, opens to stay from a click, and opens with the keyboard's way in.
 type MapToolsHandlers = {
@@ -570,6 +573,66 @@ export default function BatchApp() {
       else localStorage.removeItem("pbr.versions");
     } catch { /* then it is remembered for this page only */ }
   }, [versionsChoice]);
+  // The light the model is looked at in, and whether the sky of it stands behind the model; both are remembered.
+  const [environmentId, setEnvironmentId] = useState(() => {
+    try {
+      const stored = localStorage.getItem("pbr.environment");
+      return environments.some(item => item.id === stored) ? stored as string : "studio";
+    } catch { return "studio"; }
+  });
+  const environment = environments.find(item => item.id === environmentId) ?? environments[0];
+  const [environmentBackground, setEnvironmentBackground] = useState(() => {
+    try { return localStorage.getItem("pbr.environment.background") !== "off"; } catch { return true; }
+  });
+  useEffect(() => {
+    try {
+      if (environmentId === "studio") localStorage.removeItem("pbr.environment");
+      else localStorage.setItem("pbr.environment", environmentId);
+      if (environmentBackground) localStorage.removeItem("pbr.environment.background");
+      else localStorage.setItem("pbr.environment.background", "off");
+    } catch { /* then it is remembered for this page only */ }
+  }, [environmentId, environmentBackground]);
+  // The window over the toolbar that lists the lights (environmentMenu), by the button that opens it.
+  const [environmentMenu, setEnvironmentMenu] = useState<{ right: number; top: number; bottom: number } | null>(null);
+  const environmentMenuRef = useRef<HTMLDivElement>(null);
+  const environmentButton = useRef<HTMLButtonElement>(null);
+  function closeEnvironmentMenu() {
+    setEnvironmentMenu(null);
+    environmentButton.current?.focus();
+  }
+  // It goes when the page moves under it; Esc closes it from wherever the focus is, before that acts on the key.
+  useEffect(() => {
+    if (!environmentMenu) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeEnvironmentMenu();
+    };
+    const close = () => setEnvironmentMenu(null);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey, true);
+    environmentMenuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [environmentMenu]);
+  // The light lighting the model right now. A sky that cannot be read is reported once and the choice goes back
+  // to it, so the button never names a light the model is not in; the report goes when a sky does load.
+  const appliedEnvironment = useRef("studio");
+  const environmentReady = useCallback((id: string) => {
+    // Going back to the light that was in use is not a change: the report of the one that failed stays to be read.
+    if (appliedEnvironment.current === id) return;
+    appliedEnvironment.current = id;
+    setErrors(list => list.some(text => text.startsWith("环境「")) ? list.filter(text => !text.startsWith("环境「")) : list);
+  }, []);
+  const reportEnvironment = useCallback((label: string) => {
+    setErrors([`环境「${label}」加载不出来，先沿用原来的光照`]);
+    setEnvironmentId(appliedEnvironment.current);
+  }, []);
   // On a phone the versions panel would cover the model, so it waits to be asked for.
   const [phone, setPhone] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   useEffect(() => {
@@ -1379,6 +1442,8 @@ export default function BatchApp() {
                           height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
                           normalY={selected && status?.mode === "live" ? -1 : 1}
                           shape={shape} repeat={repeat} reset={reset} label={label} onFlat={setFlatModel}
+                          environment={environment} environmentBackground={environmentBackground}
+                          onEnvironmentReady={environmentReady} onEnvironmentError={reportEnvironment}
                         />
                       </Suspense>
                     </> : current.url && <Preview key={current.url} url={current.url} label={current.label} tiled={viewMode === "tiled"} />}
@@ -1419,6 +1484,13 @@ export default function BatchApp() {
                         <output htmlFor="preview-repeat">{repeat}×</output>
                         <button type="button" className="icon-action" aria-label="重置视角" title="重置视角" disabled={Boolean(flatModel)}
                           onClick={() => setReset(reset + 1)}><RotateCcw size={15} /></button>
+                        <button ref={environmentButton} type="button" className="icon-action environment-button" aria-label="环境光照"
+                          aria-haspopup="true" aria-expanded={environmentMenu !== null} disabled={Boolean(flatModel)}
+                          title={`环境光照：${environment.label}。换一种光看这张贴图`}
+                          onClick={event => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            setEnvironmentMenu({ right: rect.right, top: rect.top, bottom: rect.bottom });
+                          }}><Sun size={15} /></button>
                       </div>
                     )}
                     <div className="dock-actions">
@@ -1462,6 +1534,34 @@ export default function BatchApp() {
                     <MapToolsWindow title={mapToolsImage.label} tools={mapToolsList} anchor={mapTools.anchor}
                       busy={Boolean(mapToolsActions.busy)} focusFirst={mapTools.focusFirst}
                       onEnter={stayMapTools} onLeave={leaveMapTools} onClose={closeMapTools} />, document.body)}
+                  {/* The lights are listed in a window over the toolbar, by the button that opens it. */}
+                  {environmentMenu && <>
+                    <div className="version-menu-backdrop" onPointerDown={() => setEnvironmentMenu(null)}
+                      onContextMenu={event => { event.preventDefault(); setEnvironmentMenu(null); }} />
+                    <div ref={environmentMenuRef} className="environment-menu" role="menu" aria-label="环境光照"
+                      style={{ left: Math.max(8, environmentMenu.right - ENVIRONMENT_MENU_WIDTH), bottom: window.innerHeight - environmentMenu.top + 8 }}
+                      onKeyDown={event => {
+                        if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                        event.preventDefault();
+                        const items = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+                        const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+                        items[(items.indexOf(document.activeElement as HTMLElement) + step + items.length) % items.length]?.focus();
+                      }}>
+                      {environments.map(preset => {
+                        const checked = preset.id === environment.id;
+                        return <button key={preset.id} type="button" role="menuitemradio" aria-checked={checked}
+                          onClick={() => { setEnvironmentId(preset.id); closeEnvironmentMenu(); }}>
+                          {preset.preview ? <img src={preset.preview} alt="" /> : <span className="environment-swatch" aria-hidden="true" />}
+                          <span className="environment-text"><strong>{preset.label}</strong><span>{preset.note}</span></span>
+                          <Check size={13} className="environment-check" style={{ visibility: checked ? "visible" : "hidden" }} />
+                        </button>;
+                      })}
+                      <div className="environment-separator" role="separator" />
+                      <button type="button" role="menuitemcheckbox" aria-checked={environmentBackground} disabled={!environment.file}
+                        title={environment.file ? "把这张天空放在模型后面；关掉只留它照出来的光" : "摄影棚没有可显示的背景"}
+                        onClick={() => setEnvironmentBackground(!environmentBackground)}><ImageIcon size={14} /> 显示环境背景</button>
+                    </div>
+                  </>}
                 </>
               )}
             </section>

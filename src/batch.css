@@ -179,7 +179,9 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .material-canvas canvas:active { cursor: grabbing; }
 .material-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: var(--studio-muted); font-size: 12px; }
 .material-fallback img { object-fit: contain; width: min(64%, 450px); max-height: 70%; border-radius: 7px; }
-.stage-tools { display:grid; grid-template-columns:auto 1fr auto; gap:8px 10px; align-items:center; border-left:1px solid #363636; padding-left:14px; color:#ccc; font-size:12px; }
+/* In a narrow window it is the thumbnails strip that gives way (it scrolls); the controls keep their size. */
+.stage-tools { display:grid; grid-template-columns:auto 1fr auto auto; gap:8px 10px; align-items:center; flex-shrink:0; border-left:1px solid #363636; padding-left:14px; color:#ccc; font-size:12px; }
+.stage-tools label { white-space:nowrap; }
 .stage-tools select { background:#2c2c2c; color:#fff; border-radius:6px; padding:6px; font-size:12px; }
 .stage-tools input { width:clamp(54px,6vw,115px); height:14px; accent-color:#eee; }
 .stage-tools output { min-width: 17px; text-align: center; color: #cdcdcd; font: 10px var(--studio-mono); }
@@ -187,6 +189,31 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
    explanation also shows over the dimmed controls themselves. */
 .stage-tools :disabled { cursor:not-allowed; opacity:.45; }
 .stage-tools.is-flat > * { pointer-events:none; }
+/* The light the model is looked at in is picked from a window over this button, which stands in a column of its
+   own at the end of the group, between the two rows. */
+.environment-button { align-self:center; justify-self:end; margin-left:2px; }
+.environment-button[aria-expanded="true"] { color:#f6f6f6; background:#383838; }
+/* The window: each light with a preview of its sky, then whether that sky stands behind the model. */
+.environment-menu {
+  position:fixed; z-index:31; display:grid; gap:1px; width:236px; padding:5px; border:1px solid #3d3d3d; border-radius:10px;
+  background:#1f1f1f; box-shadow:0 14px 34px rgba(0,0,0,.65);
+}
+.environment-menu button {
+  display:grid; grid-template-columns:40px minmax(0,1fr) auto; align-items:center; gap:9px; padding:4px 8px 4px 4px;
+  border:0; border-radius:7px; background:none; color:#dcdcdc; font-size:12px; text-align:left;
+}
+.environment-menu button:hover:not(:disabled), .environment-menu button:focus-visible { background:#2f2f2f; color:#fff; }
+.environment-menu button[aria-checked="true"] { color:#fff; }
+.environment-menu img, .environment-swatch { display:block; width:40px; height:24px; border-radius:5px; object-fit:cover; }
+.environment-swatch { background:linear-gradient(180deg,#4d4d4d,#232323 58%,#141414); box-shadow:inset 0 0 0 1px #ffffff14; }
+.environment-text { display:grid; min-width:0; line-height:1.3; }
+.environment-text strong { font-size:12px; font-weight:600; white-space:nowrap; }
+.environment-text span { color:#8f8f8f; font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.environment-check { color:#bdbdbd; }
+.environment-separator { height:1px; margin:4px 6px; background:#3d3d3d; }
+.environment-menu button[role=menuitemcheckbox] { grid-template-columns:17px minmax(0,1fr); padding:7px 8px 7px 9px; color:#bdbdbd; }
+.environment-menu button[role=menuitemcheckbox] svg { color:#8f8f8f; }
+.environment-menu button:disabled { color:#777; cursor:not-allowed; }
 .tools-divider { display:none; }
 .icon-action { display: grid; width: 23px; height: 23px; border-radius: 5px; place-items: center; color: #bebebe; }
 .icon-action:hover { color: #e8e8e8; background: #363636; }
@@ -213,7 +240,8 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 
 .viewer-dock { display:flex; align-items:center; gap:14px; align-self:center; max-width:98%; padding:9px 13px; margin:14px auto 22px; background:#202020; border:1px solid #313131; border-radius:12px; box-shadow:0 12px 24px #0007; }
 .viewer.is-canvas .viewer-dock {
-  position:absolute; left:16px; right:16px; bottom:16px; z-index:4; width:max-content; max-width:100%; margin:0 auto;
+  /* As wide as its content, but never past the stage: the limit leaves out the 16px the box keeps from each edge. */
+  position:absolute; left:16px; right:16px; bottom:16px; z-index:4; width:max-content; max-width:calc(100% - 32px); margin:0 auto;
   background:rgba(28,28,28,.9); border-color:#ffffff14;
   -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); box-shadow:0 16px 40px rgba(0,0,0,.55);
 }
@@ -429,6 +457,7 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .material-library { overflow:auto; }
 .dock-actions:empty { display:none; }
 .stage-tools .icon-action { grid-area:1/3; }
+.stage-tools .environment-button { grid-area:1/4/3/5; }
 .batch-alert, .task-status.failed { color:#ffc5c5; }
 .batch-alert { background:#311d1d; border-color:#543131; }
 @media (max-width:1200px) {
