@@ -625,17 +625,21 @@ export default function BatchApp() {
   const current = [...sources, ...channelImages].find(image => image.id === surface && image.url)
     ?? [...sources, ...channelImages].find(image => image.id === defaultSurface)
     ?? sources[0];
-  // What the model wears in the 3D view follows the thumbnail that was picked. 原始贴图 has no maps of its own;
-  // 改图结果 and 底色 come with the maps generated from them.
-  const wornMaps = surface === "original" ? emptyMaps : textureMaps;
-  const materialColor = surface === "original" ? original : surface === "edited" ? edited ?? original : wornMaps.basecolor ?? edited ?? original;
+  // What the model wears follows the thumbnail that was picked. 原始贴图 has no maps of its own; 改图结果 and
+  // 底色 come with the maps generated from them; a data map is worn on its own, as it is, so its pattern is judged
+  // on the model the same way as in the flat view.
+  const shown = current.id;
+  const soloMap = shown !== "basecolor" ? channelImages.find(image => image.id === shown)?.url : undefined;
+  const wornMaps = shown === "original" || soloMap ? emptyMaps : textureMaps;
+  const materialColor = shown === "original" ? original
+    : shown === "edited" ? edited ?? original
+    : soloMap ?? wornMaps.basecolor ?? edited ?? original;
   const showMaps = selected?.outputMode !== "edit-only" && (Boolean(selected) || Boolean(sample.maps));
 
-  // 原始贴图, 改图结果 and 底色 are colour textures: in the 3D view they only change what the model wears, so the
-  // model stays where it is. The other maps are data and are looked at flat.
+  // A thumbnail says what is shown: what the model wears in the 3D view, or which image the flat views show. It
+  // never changes the view; the tabs above do that (2026-12-20 按用户要求改，原来点数据图会切到单张).
   function chooseImage(id: Surface) {
     setSurface(id);
-    if (viewMode === "material" && id !== "original" && id !== "edited" && id !== "basecolor") setViewMode("single");
   }
 
   async function start() {
@@ -886,7 +890,7 @@ export default function BatchApp() {
                 <>
                   <div className="compact-tabs view-tabs" aria-label="预览方式">
                     <button type="button" aria-pressed={viewMode === "material"}
-                      onClick={() => { setViewMode("material"); setSurface("auto"); }}><Box size={15} /> 3D 材质</button>
+                      onClick={() => setViewMode("material")}><Box size={15} /> 3D 材质</button>
                     <button type="button" aria-pressed={viewMode === "single"} onClick={() => setViewMode("single")}><ImageIcon size={15} /> 单张</button>
                     <button type="button" aria-pressed={viewMode === "tiled"} onClick={() => setViewMode("tiled")}><Grid2X2 size={15} /> 2×2 平铺</button>
                   </div>
