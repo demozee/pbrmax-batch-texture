@@ -631,9 +631,10 @@ export default function BatchApp() {
     });
   }
 
-  function showTask(id: string) {
+  // `keep` leaves the picked thumbnail as it is, for a texture that is shown in the place of another one.
+  function showTask(id: string, keep = false) {
     setSelectedId(id);
-    setSurface("auto");
+    if (!keep) setSurface("auto");
     setLibrary(false);
   }
 
@@ -647,13 +648,19 @@ export default function BatchApp() {
     setLibrary(false);
   }
 
-  // The create page is the open project: its textures, its instruction and its results.
-  function openProject(id: string) {
+  // The create page is the open project: its textures, its instruction and its results. Another version of the
+  // material that is open keeps the preview as it is, the mode and the picked thumbnail alike, so the versions are
+  // compared in one view; a thumbnail the new version does not have yet falls back to the default one. Anything
+  // else opens on the model. `known` is the list of projects to look the version up in, when it is newer than
+  // the one in state, as right after the version was made.
+  function openProject(id: string, known = projects) {
+    const target = known.find(item => item.id === id);
+    const keeps = Boolean(open && target) && (target.material ?? target.id) === (open.material ?? open.id);
     setOpenId(id);
     setPage("create");
-    setViewMode("material");
-    setNote(resultNote(projects.find(item => item.id === id)));
-    showTask(jobs.find(task => task.projectId === id)?.id ?? "");
+    if (!keeps) setViewMode("material");
+    setNote(resultNote(target));
+    showTask(jobs.find(task => task.projectId === id)?.id ?? "", keeps);
   }
 
   // A case opens a project of its own, with its source image, instruction and output mode. It takes the place of a
@@ -681,7 +688,7 @@ export default function BatchApp() {
       const created = list.find(project => project.id === made.projectId);
       setProjects(list);
       if (!created) throw new Error("新一版没有建成");
-      openProject(created.id);
+      openProject(created.id, list);
       setNotice(`已新建第 ${created.version} 版，起点是${drag.label}。写下这次要怎么改`);
     });
   }
@@ -797,9 +804,11 @@ export default function BatchApp() {
     if (open && wasRunning.current && !working) setNote(resultNote(open));
     wasRunning.current = working;
   }, [open?.id, running, open?.active]);
-  // A texture that was removed must not leave the canvas empty while its project is open.
+  // A texture that was removed must not leave the canvas empty while its project is open; the one shown in its
+  // place keeps the picked thumbnail. The same path selects the texture of a version that was just made, whose
+  // tasks were not there yet when it was opened.
   const selectionLost = Boolean(open) && projectTasks.length > 0 && !projectTasks.some(task => task.id === selectedId);
-  useEffect(() => { if (selectionLost) showTask(projectTasks[0].id); }, [selectionLost, open?.id]);
+  useEffect(() => { if (selectionLost) showTask(projectTasks[0].id, true); }, [selectionLost, open?.id]);
   // The instruction on the form belongs to the open project: it is loaded when a project is opened…
   useEffect(() => {
     if (!open) return;
