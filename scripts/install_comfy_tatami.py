@@ -8,7 +8,7 @@
     python scripts/install_comfy_tatami.py --dry-run        只打印将要做的事，不改动任何东西
 
 脚本本身需要 Python 3.8 以上。ComfyUI 需要 3.12–3.14，脚本会自己找，找不到会说明怎么装，也可以用 --python 指定。
-权重约 30 GB，先走 huggingface.co，不通再走 hf-mirror.com，也可以用 --source 指定别的镜像。
+权重约 30 GB，依次走 huggingface.co、hf-mirror.com 和魔搭（modelscope.cn），也可以用 --source 指定别的镜像。
 中途断开后直接重跑，没下完的文件会从断点接着下。
 """
 import argparse
@@ -26,7 +26,21 @@ import zipfile
 from pathlib import Path
 
 REPO = "Comfy-Org/Comfy-Tatami"
-SOURCES = ["https://huggingface.co", "https://hf-mirror.com"]
+
+
+def hugging_face(base):
+    """A Hugging Face site or a mirror of one: where a file and the file listing live."""
+    return {"host": base.split("//")[-1], "file": f"{base}/{{repo}}/resolve/main/{{name}}",
+            "tree": f"{base}/api/models/{{repo}}/tree/main?recursive=true"}
+
+
+# The same weights are on three sites. They are tried in this order and the one that works is kept.
+SOURCES = [
+    hugging_face("https://huggingface.co"),
+    hugging_face("https://hf-mirror.com"),
+    {"host": "modelscope.cn", "file": "https://modelscope.cn/models/{repo}/resolve/master/{name}",
+     "tree": "https://modelscope.cn/api/v1/models/{repo}/repo/files?Recursive=true"},
+]
 COMFY_ZIP = "https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.zip"
 DEFAULT_URL = "http://127.0.0.1:8188"
 USER_AGENT = "pbrmax-comfy-tatami-installer"
@@ -121,15 +135,22 @@ def read_json(url, timeout=30):
         return json.loads(response.read().decode("utf-8"))
 
 
+def listed_sizes(listing):
+    """Path → size from either site's listing: Hugging Face returns a list, ModelScope wraps one in Data.Files."""
+    entries = listing if isinstance(listing, list) else (listing.get("Data") or {}).get("Files") or []
+    return {item.get("path", item.get("Path")): item.get("size", item.get("Size"))
+            for item in entries if isinstance(item, dict)}
+
+
 def remote_sizes(sources, names):
-    """File sizes reported by Hugging Face, so a changed upstream file is not mistaken for a broken download."""
-    for base in sources:
+    """File sizes as the sites report them now, so a changed upstream file is not mistaken for a broken download."""
+    for source in sources:
         try:
-            listing = read_json(f"{base}/api/models/{REPO}/tree/main?recursive=true", timeout=30)
-            sizes = {item["path"]: item["size"] for item in listing if item.get("path") in names and "size" in item}
+            listed = listed_sizes(read_json(source["tree"].format(repo=REPO), timeout=15))
+            sizes = {path: size for path, size in listed.items() if path in names and size}
             if sizes:
                 return sizes
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError, TypeError):
             continue
     return {}
 
@@ -206,9 +227,26 @@ def check_disk(target, needed, dry):
             fail(message)
 
 
+class LineDown(OSError):
+    """Not one byte came down this line; the next one is tried instead of waiting on it."""
+
+
+def pick_line(sources, name):
+    """The first line that answers for this file, so a blocked site costs one short wait and not minutes."""
+    headers = {"User-Agent": USER_AGENT, "Range": "bytes=0-0"}
+    for index, source in enumerate(sources):
+        try:
+            with opener().open(urllib.request.Request(source["file"].format(repo=REPO, name=name), headers=headers), timeout=15):
+                return index
+        except (OSError, http.client.HTTPException):
+            continue
+    return 0
+
+
 def fetch_file(url, target, expected, attempts=8):
     """One file to target, resuming from a leftover .part; progress is redrawn on one line."""
     part = target.with_name(target.name + ".part")
+    silent = 0
     for attempt in range(1, attempts + 1):
         have = part.stat().st_size if part.is_file() else 0
         if expected and have > expected:
@@ -217,6 +255,7 @@ def fetch_file(url, target, expected, attempts=8):
         headers = {"User-Agent": USER_AGENT}
         if have:
             headers["Range"] = f"bytes={have}-"
+        got = have
         try:
             with opener().open(urllib.request.Request(url, headers=headers), timeout=60) as response:
                 status = getattr(response, "status", None) or response.code
@@ -252,6 +291,13 @@ def fetch_file(url, target, expected, attempts=8):
                 return
             if attempt == attempts:
                 raise
+            if got == have:
+                # Nothing arrived at all: this line is unusable, so stop waiting on it and let the caller try the next.
+                silent += 1
+                if silent >= 3 or (isinstance(error, urllib.error.HTTPError) and error.code == 404):
+                    raise LineDown(str(error)) from None
+                time.sleep(3)
+                continue
             wait = min(30, 5 * attempt)
             say(f"\n  中断（{error}），{wait} 秒后从已下载的地方继续")
             time.sleep(wait)
@@ -269,10 +315,11 @@ def fetch_weights(models_dir, names, sizes, sources, dry):
     if dry:
         for name in names:
             say(f"  {amount(sizes.get(name, 0)):>9}  {name}")
-        say("  依次尝试：" + "，".join(sources))
+        say("  依次尝试：" + "，".join(source["host"] for source in sources))
         return
     models_dir.mkdir(parents=True, exist_ok=True)
-    working = 0
+    working = pick_line(sources, names[0]) if names else 0
+    say(f"使用线路：{sources[working]['host']}，不通时自动换线。")
     for name in names:
         target = models_dir / name
         if target.is_file() and (not sizes.get(name) or target.stat().st_size == sizes[name]):
@@ -280,15 +327,15 @@ def fetch_weights(models_dir, names, sizes, sources, dry):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         order = sources[working:] + sources[:working]
-        for index, base in enumerate(order):
+        for index, source in enumerate(order):
             try:
-                fetch_file(f"{base}/{REPO}/resolve/main/{name}", target, sizes.get(name, 0))
+                fetch_file(source["file"].format(repo=REPO, name=name), target, sizes.get(name, 0))
                 working = (working + index) % len(sources)
                 break
             except (OSError, http.client.HTTPException) as error:
-                say(f"\n  {base} 没有下完：{error}")
+                say(f"\n  {source['host']} 没有下完：{error}")
         else:
-            fail(f"「{name}」没有下载成功，上面几条线路都不通。检查网络后重跑，已下载的部分会保留；"
+            fail(f"「{name}」没有下载成功，这几条线路都不通。检查网络后重跑，已下载的部分会保留；"
                  f"有别的镜像可以用 --source 地址 指定。")
     say(f"\n权重已放到 {models_dir}")
 
@@ -434,7 +481,7 @@ def main():
     parser.add_argument("--only", action="append", metavar="目录",
                         help="只下载某个目录的权重，可重复，例如 --only loras")
     parser.add_argument("--source", action="append", metavar="地址",
-                        help="增加一个权重下载源（Hugging Face 镜像的根地址），排在默认线路之前")
+                        help="增加一条下载线路（Hugging Face 镜像的根地址），排在默认线路之前")
     parser.add_argument("--torch-index", help="安装 PyTorch 时使用的 wheel 源地址")
     parser.add_argument("--check", nargs="?", const=DEFAULT_URL, metavar="地址",
                         help="ComfyUI 运行中：检查它有没有工作台需要的节点和权重")
@@ -450,7 +497,7 @@ def main():
     models_dir = Path(args.models_dir).expanduser().resolve() if args.models_dir else comfy_dir / "models"
     wanted = {folder.rstrip("/*") for folder in args.only} if args.only else set(FOLDERS)
     selected = [name for name in weights if name.split("/")[0] in wanted]
-    sources = (args.source or []) + SOURCES
+    sources = [hugging_face(base.rstrip("/")) for base in (args.source or [])] + SOURCES
 
     say(f"安装目录：{install_dir}" if not args.weights_only else f"权重目录：{models_dir}")
     say("模式：只打印，不做改动" if args.dry_run else ("模式：只下载权重" if args.weights_only else "模式：全新安装"))
@@ -462,7 +509,7 @@ def main():
         remote = remote_sizes(sources, set(selected))
         if remote:
             sizes.update(remote)
-            say(f"文件大小按 Hugging Face 当前返回的清单核对（{len(remote)} 个文件）。")
+            say(f"文件大小按下载站点当前返回的清单核对（{len(remote)} 个文件）。")
         else:
             say("文件清单接口不通，按脚本内置的大小核对。")
     check_disk(install_dir if not args.dry_run else install_dir.parent,
