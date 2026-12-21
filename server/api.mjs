@@ -709,6 +709,8 @@ export function createBatchApi(env = process.env) {
           model: providers.model,
           imageEditor: providers.imageEditor,
           imageConfigError: demo ? null : providers.imageConfigError,
+          // What .env says about the image API, for the brief that tells an agent how to fill it in; never the key.
+          imageSetup: demo ? null : providers.imageSetup,
           // Set when the record of tasks and projects could not be read at start.
           dataError,
           // What 整套 PBR still needs; demo mode generates maps locally.

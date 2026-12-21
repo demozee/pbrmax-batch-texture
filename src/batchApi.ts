@@ -76,11 +76,28 @@ export interface ComfySetup {
   models: { loader: string; folder: string; name: string }[];
 }
 
+// What .env says about the image API, for the brief that tells an agent how to fill it in: addresses and
+// names only, and whether a key is there, never the key itself.
+export interface ImageSetup {
+  provider: "gemini" | "magpie";
+  // Empty when the default address is in use.
+  url: string;
+  // The address carries credentials, a query or a fragment, so the page does not repeat it.
+  urlHidden?: boolean;
+  model: string;
+  hasKey: boolean;
+  // Gemini: a gateway with Bearer auth rather than Google's own endpoint.
+  gateway?: boolean;
+  // Magpie: not on this machine, so a key is required.
+  remote?: boolean;
+}
+
 export interface ServiceStatus {
   mode: "demo" | "live";
   model: string;
   imageEditor: string;
   imageConfigError: string | null;
+  imageSetup?: ImageSetup | null;
   // Set when the record of tasks and projects could not be read when the server started.
   dataError?: string | null;
   comfy: ComfySetup | null;

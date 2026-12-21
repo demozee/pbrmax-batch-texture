@@ -5,7 +5,7 @@ import {
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles, Sun,
   Trash2, Upload, X,
 } from "lucide-react";
-import { batchApi, maxBatchProjects, type BatchTask, type ComfySetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
+import { batchApi, maxBatchProjects, type BatchTask, type ComfySetup, type ImageSetup, type MapId, type OutputMode, type Project, type ServiceStatus, type SourceLicense, type TextureFile } from "./batchApi";
 import { environments } from "./environments";
 import { cases, type Case } from "./cases";
 import {
@@ -288,6 +288,91 @@ function setupPrompt(comfy: ComfySetup) {
   ].join("\n");
 }
 
+const hiddenAddress = "已设置，但地址里带有账号、参数或片段，这里不显示";
+
+// What the workbench reads from .env right now, one line per item, for the brief that has it filled in.
+function imageSetupLines(setup: ImageSetup): string[] {
+  const key = `密钥：${setup.hasKey ? "已填" : "未填"}`;
+  if (setup.provider === "magpie") {
+    return [
+      "- 接口：Magpie",
+      `- 地址：${setup.urlHidden ? hiddenAddress : setup.url || "默认的 http://127.0.0.1:3425"}`,
+      `- 模型：${setup.model || "（未填）"}`,
+      `- 位置：${setup.remote ? "另一台机器，必须填密钥" : "本机"}`,
+      `- ${key}`,
+    ];
+  }
+  // An address without the gateway protocol is a common slip: the request would go out in Google's own format.
+  const address = setup.urlHidden ? hiddenAddress
+    : !setup.url ? "未设置，使用默认的 https://generativelanguage.googleapis.com"
+    : setup.gateway ? setup.url
+    : `${setup.url}（没有设 GEMINI_API_PROTOCOL=generate-content，工作台会按 Google 官方接口的格式请求这个地址）`;
+  return [
+    `- 接口：${setup.gateway ? "公司网关（generate-content 协议，Bearer 鉴权）" : "Google 官方接口（x-goog-api-key 鉴权）"}`,
+    `- 地址：${address}`,
+    `- 模型：${setup.model}`,
+    `- ${key}`,
+  ];
+}
+
+// A self-contained brief an AI coding agent can follow to fill in the image API part of the workbench's .env: the
+// company gateway or Google's own endpoint for Gemini, or Magpie. Separate from the ComfyUI installation brief.
+function imagePrompt(setup: ImageSetup | null | undefined, message: string) {
+  const magpie = setup?.provider === "magpie";
+  const geminiModel = setup && !magpie ? setup.model : "gemini-nano-banana-3";
+  return [
+    "请帮我配置「PBRMAX 批量贴图」工作台的图像接口：在工作台项目目录里准备 .env，填上公司给我的 API（或 Google 官方接口、Magpie）的地址和密钥，让工作台能调用图像模型改图。这份指令只负责填写 .env，不安装任何软件。",
+    "工作台项目目录里有 package.json、.env.example 和 server 文件夹；如果你当前打开的不是这个目录，先问我项目在哪。",
+    "",
+    "一、目标",
+    "1. 在工作台项目目录里，把 .env.example 复制为 .env；已经有 .env 就在原文件上改，不要覆盖其它项。",
+    "2. 按第二节填好图像接口的各项，按第五节验收，全部通过后告诉我完成。",
+    "3. 密钥只写进 .env 这一个文件（它已在 .gitignore 里），不要写进任何会提交的文件，也不要在聊天、日志、截图里复述它。",
+    "",
+    "二、.env 里怎么填",
+    `工作台用 PBR_IMAGE_PROVIDER 选择接口，两选一。此刻选的是 ${magpie ? "Magpie，先配 B" : "Gemini，先配 A"}；另一种的项保持原样或删掉都可以。`,
+    "",
+    "A. 公司网关或 Gemini 兼容接口（PBR_IMAGE_PROVIDER=gemini）",
+    "  PBR_MODE=live",
+    "  PBR_IMAGE_PROVIDER=gemini",
+    "  GEMINI_BASE_URL=<网关根地址>           # 例如 https://gateway.company.com，不带 /v1beta",
+    "  GEMINI_API_PROTOCOL=generate-content    # 网关用 Bearer 令牌鉴权时必填",
+    `  GEMINI_MODEL=<网关提供的图像模型名>      # 默认 ${geminiModel}，以网关的模型列表为准`,
+    "  GEMINI_API_KEY=<公司发给我的密钥>",
+    "  工作台会发送 POST {GEMINI_BASE_URL}/v1beta/models/{GEMINI_MODEL}:generateContent，请求头带 Authorization: Bearer <GEMINI_API_KEY>。",
+    "  公司给的网关如果不是这种路径和鉴权方式（例如是 OpenAI 兼容接口），先告诉我实际格式，不要猜，也不要改工作台的代码。",
+    "  直连 Google 官方接口时：不填 GEMINI_BASE_URL 和 GEMINI_API_PROTOCOL（删掉或注释掉），GEMINI_API_KEY 用 Google AI Studio 的密钥。",
+    "",
+    "B. Magpie（PBR_IMAGE_PROVIDER=magpie）",
+    "  PBR_MODE=live",
+    "  PBR_IMAGE_PROVIDER=magpie",
+    "  MAGPIE_URL=<Magpie 地址>                # 不填时为 http://127.0.0.1:3425",
+    "  MAGPIE_MODEL=<模型列表里的完整模型 ID>    # 列表：GET {MAGPIE_URL}/v1/models?kind=image",
+    "  MAGPIE_API_KEY=<密钥>                    # Magpie 不在本机时必填",
+    "  MAGPIE_IMAGE_SIZE=2048x2048              # 可选，模型只接受特定尺寸时才改",
+    "",
+    "三、密钥",
+    "- 默认把密钥那一行留空，提醒我自己填；只有我明确把密钥交给你时，才把它写进 .env。",
+    "- 无论哪种情况，都不要在回复、日志或提交记录里复述密钥。",
+    "",
+    "四、工作台此刻读到的配置（由工作台生成，不含密钥）",
+    ...(setup ? imageSetupLines(setup) : ["- 读取不到当前配置"]),
+    `- 工作台的提示：${message}`,
+    "",
+    "五、验收",
+    "1. .env 里 PBR_MODE=live，所选接口的每一项都已填好。",
+    "2. 重启工作台（开发时 pnpm run dev，构建后 pnpm start）：.env 只在启动时读取。",
+    "3. curl -s http://127.0.0.1:4174/batch-api/status 返回的 JSON 里 imageConfigError 为 null（端口以 PBR_PORT 为准）。",
+    "4. 打开 http://127.0.0.1:4174，生成页左栏底部不再出现「图像接口还没有配置好」，「生成 PBR 贴图」可以点击。",
+    "5. 不要为了测试去点生成：每生成一张贴图都会消耗 API 额度，什么时候试跑由我决定。",
+    "",
+    "六、注意",
+    "- 这份指令和 ComfyUI 的安装指令是两件事：这里只填 .env，不安装 ComfyUI，也不下载权重。",
+    "- 不要改动 .env 里无关的项，例如 COMFY_URL。",
+    "- 工作台只监听本机的 127.0.0.1，密钥由本机的 Node 服务读取，页面拿不到它。",
+  ].join("\n");
+}
+
 // One case as a conversation of two material spheres: the texture as it came in, the typed instruction as a speech
 // bubble turned towards it, and what the instruction made. The whole case is a button that opens a project started
 // from its source texture.
@@ -381,10 +466,12 @@ function CaseFloor() {
   return <canvas ref={canvas} className="case-floor" aria-hidden="true" />;
 }
 
-function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
+// What is still missing and a button that hands the fix to an AI coding agent. The brief is also in a details, so
+// it can be selected by hand where the clipboard is refused.
+function SetupNotice({ title, prompt, copyLabel, areaLabel, children }: {
+  title: string; prompt: string; copyLabel: string; areaLabel: string; children?: ReactNode;
+}) {
   const [note, setNote] = useState("");
-  if (comfy.state === "ok") return null;
-  const prompt = setupPrompt(comfy);
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt);
@@ -393,26 +480,46 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
       setNote("浏览器没有允许自动复制。请展开「查看指令内容」，全选后手动复制。");
     }
   }
-  const title = comfy.state === "checking" ? "正在检测 ComfyUI…"
-    : comfy.state === "unreachable" ? "未检测到 ComfyUI，生成贴图通道需要先安装"
-    : "ComfyUI 已连接，但贴图生成环境还不完整";
   return (
-    <div className={`comfy-notice ${comfy.state}`} role="status">
+    <div className="setup-notice" role="status">
       <CircleAlert size={15} />
       <div>
         <strong>{title}</strong>
-        {comfy.state !== "checking" && <>
-          <p>{comfy.state === "unreachable"
-            ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。请先按下面的指令完成安装。`
-            : `${comfy.message}。补齐后即可生成整套 PBR。`}</p>
-          <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> 复制安装指令</button>
-          <details className="setup-details"><summary>查看指令内容</summary>
-            <textarea readOnly value={prompt} aria-label="安装指令" onFocus={event => event.currentTarget.select()} />
-          </details>
-          {note && <p className="action-note">{note}</p>}
-        </>}
+        {children}
+        <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> {copyLabel}</button>
+        <details className="setup-details"><summary>查看指令内容</summary>
+          <textarea readOnly value={prompt} aria-label={areaLabel} onFocus={event => event.currentTarget.select()} />
+        </details>
+        {note && <p className="action-note">{note}</p>}
       </div>
     </div>
+  );
+}
+
+function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
+  if (comfy.state === "ok") return null;
+  const title = comfy.state === "checking" ? "正在检测 ComfyUI…"
+    : comfy.state === "unreachable" ? "未检测到 ComfyUI，生成贴图通道需要先安装"
+    : "ComfyUI 已连接，但贴图生成环境还不完整";
+  if (comfy.state === "checking") {
+    return <div className="setup-notice checking" role="status"><CircleAlert size={15} /><div><strong>{title}</strong></div></div>;
+  }
+  return (
+    <SetupNotice title={title} prompt={setupPrompt(comfy)} copyLabel="复制安装指令" areaLabel="安装指令">
+      <p>{comfy.state === "unreachable"
+        ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。请先按下面的指令完成安装。`
+        : `${comfy.message}。补齐后即可生成整套 PBR。`}</p>
+    </SetupNotice>
+  );
+}
+
+// The image API is not configured, so 生成 PBR 贴图 stays disabled until .env says where to send the edits.
+function ImageSetupNotice({ setup, message }: { setup: ImageSetup | null | undefined; message: string }) {
+  return (
+    <SetupNotice title="图像接口还没有配置好" prompt={imagePrompt(setup, message)} copyLabel="复制配置指令" areaLabel="配置指令">
+      <p>{`${message}。可以自己按 README 填写工作台目录里的 .env，也可以把指令交给 AI 编程助手。` +
+        "它只负责配置接口，和 ComfyUI 的安装指令是两份不同的指令。"}</p>
+    </SetupNotice>
   );
 }
 
@@ -1481,7 +1588,7 @@ export default function BatchApp() {
           <div className="inspector-footer" data-tour="generate">
             {status?.mode === "demo" && <p className="action-note">演示模式：结果由本地模拟生成</p>}
             {serverError && <div className="batch-alert" role="alert">{serverError}</div>}
-            {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
+            {status?.imageConfigError && <ImageSetupNotice setup={status.imageSetup} message={status.imageConfigError} />}
             {status?.dataError && <div className="batch-alert" role="alert">{status.dataError}</div>}
             {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
             {busy && <p role="status" className="action-note">{busy}…</p>}

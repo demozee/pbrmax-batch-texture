@@ -95,15 +95,15 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 .prompt-result { margin:10px 0 0; padding:8px 10px; border-radius:8px; background:#ffffff0d; color:#c9c9c9; font-size:12px; line-height:1.55; }
 .prompt-result > span { display:block; margin-bottom:2px; color:var(--studio-muted); font-size:11px; }
 .processing-route { margin: 8px 0 0; color: var(--studio-muted); font-size: 11px; line-height: 1.55; }
-.comfy-notice {
+.setup-notice {
   display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; margin-top:10px; padding:10px 11px;
   border:1px solid #56482f; border-radius:8px; background:#221e16; color:#e4dccd; font-size:12px; line-height:1.55;
 }
-.comfy-notice strong { display:block; margin-bottom:2px; color:#f3ecdd; font-weight:640; }
-.comfy-notice.checking { border-color:#3a3a3a; background:#202020; color:#b9b9b9; }
-.comfy-notice.checking strong { color:#d6d6d6; }
-.comfy-notice p { margin:0 0 9px; }
-.comfy-notice .batch-button { min-height:30px; font-size:11px; }
+.setup-notice strong { display:block; margin-bottom:2px; color:#f3ecdd; font-weight:640; }
+.setup-notice.checking { border-color:#3a3a3a; background:#202020; color:#b9b9b9; }
+.setup-notice.checking strong { color:#d6d6d6; }
+.setup-notice p { margin:0 0 9px; }
+.setup-notice .batch-button { min-height:30px; font-size:11px; }
 .setup-details { margin-top:9px; color:#cfc6b4; font-size:12px; }
 .setup-details summary { cursor:pointer; }
 .setup-details textarea {
@@ -112,6 +112,10 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
 }
 .inspector-footer { padding:12px 20px 20px; }
 .inspector-footer .batch-button:not(.primary) { width: 100%; margin-bottom: 8px; }
+/* A notice in the footer sits next to the button it explains; its expanded brief must not push the button off screen. */
+.inspector-footer .setup-notice { margin: 0 0 9px; }
+.inspector-footer .setup-notice .batch-button:not(.primary) { width: auto; margin: 0; }
+.inspector-footer .setup-details textarea { min-height: 140px; max-height: 30vh; overflow: auto; }
 .action-note { margin: 0 0 8px; color: #b6b6b6; font-size: 11px; }
 .batch-alert { margin: 0 0 9px; padding: 8px 9px; border: 1px solid #4e4e4e; border-radius: 7px; background: #252525; color: #cecece; overflow-wrap: anywhere; font-size: 12px; }
 .error-list { list-style-position: inside; list-style-type: disc; max-height: 110px; overflow-y: auto; }

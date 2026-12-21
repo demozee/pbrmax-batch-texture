@@ -17,7 +17,7 @@ pnpm run dev:demo
 
 ## 启用 Nano Banana 和 Tatami
 
-1. 复制 `.env.example` 为 `.env`，填入 `GEMINI_API_KEY`。默认模型为 `gemini-nano-banana-3`。
+1. 复制 `.env.example` 为 `.env`，填入 `GEMINI_API_KEY`。默认模型为 `gemini-nano-banana-3`。用公司网关时再按「使用公司图像 API」一节填 `GEMINI_BASE_URL` 和 `GEMINI_API_PROTOCOL`。没填好时工作台照常启动，生成页左栏底部会说明缺什么；「复制配置指令」会生成一段自包含的说明，交给 AI 编程助手去填写 `.env`，它和 ComfyUI 的「复制安装指令」是两份不同的指令。
 2. 安装 ComfyUI 和 Tatami 权重（需要 NVIDIA 显卡的机器）。在项目目录运行 `python scripts/install_comfy_tatami.py`：脚本安装最新版 ComfyUI（默认装到用户目录下的 `comfy-tatami`），下载约 30 GB 权重（依次走 huggingface.co、hf-mirror.com 和魔搭 modelscope.cn，开始前先探测哪条线路通，可断点续传），再逐个核对文件。ComfyUI 需要 Python 3.12–3.14，脚本找不到时会给出安装方法。已经装好 ComfyUI 的机器加 `--weights-only`。装完按屏幕提示启动 ComfyUI，再用 `python scripts/install_comfy_tatami.py --check` 确认节点和权重齐全。把 `.env` 里的 `COMFY_URL` 指向该实例（本机默认 `http://127.0.0.1:8188`；局域网里的机器填它的 IP，ComfyUI 启动时加 `--listen 0.0.0.0`）。工作台会检测 ComfyUI：没有连接或缺少节点、权重时，在「输出方式」下方提示；也可以用「复制安装指令」生成一段自包含的说明，交给 AI 编程助手去完成安装。项目内已包含从官方模板转换的 API 工作流，保存节点按原格式保留 16 位 Height PNG。工作台启动批次前会检查 ComfyUI 节点和可枚举的模型文件。
 3. 停止演示进程，在项目目录运行 `pnpm run dev`。构建后可用 `pnpm run build` 和 `pnpm start` 启动，`pnpm run start:demo` 是它的演示模式。默认监听本机的 `127.0.0.1:4174`，只应答 `127.0.0.1` 和 `localhost` 这两个地址。
 
@@ -59,6 +59,8 @@ COMFY_URL=http://127.0.0.1:8188
 ```
 
 如果公司通过 Magpie 管理供应商，在 Magpie 中添加公司的 API 来源并选中支持图片编辑的模型。使用 Magpie 的 `/v1/models?kind=image` 查看完整模型 ID。将 `PBR_IMAGE_PROVIDER` 改为 `magpie`，填写 `MAGPIE_URL` 与 `MAGPIE_MODEL`。远程 Magpie 另需 `MAGPIE_API_KEY`。改图使用 Magpie 的 `/v1/images/edits`。若模型仅接受特定尺寸，可设置 `MAGPIE_IMAGE_SIZE`。 [Magpie 模型目录和接入说明](https://usemagpie.ai/docs/integrate#models) · [Magpie 图片编辑接口](https://usemagpie.ai/docs/images)
+
+配置没填好时（缺密钥、地址或模型名），工作台照常启动，生成页左栏底部提示缺什么。「复制配置指令」生成一段说明，交给 AI 编程助手按上面的格式填写本机的 `.env`；说明里只有接口类型、网关地址、模型名和密钥是否已填，不带密钥。改完 `.env` 要重启工作台才生效。
 
 ## 修改指令怎么写
 

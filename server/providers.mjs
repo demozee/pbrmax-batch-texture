@@ -39,6 +39,18 @@ async function requestJson(url, label, options = {}) {
   return result;
 }
 
+// The address as the setup brief may repeat it: only a plain http(s) URL. One carrying credentials, a query or a
+// fragment is reported as set but not shown, so a key hidden inside the URL never leaves the server.
+function shownAddress(value) {
+  const url = URL.parse(value);
+  const hidden = { url: "", urlHidden: true };
+  if (!url || !["http:", "https:"].includes(url.protocol)) return value ? hidden : { url: "", urlHidden: false };
+  if (url.username || url.password || url.search || url.hash) return hidden;
+  // The root and Google's versioned path are dropped, so the brief shows the address the user typed.
+  const { origin, pathname } = url;
+  return { url: origin + pathname.replace(/\/+(?:v1beta\/*)?$/, ""), urlHidden: false };
+}
+
 function magpieEditor(env) {
   const model = env.MAGPIE_MODEL?.trim() || "";
   const base = (env.MAGPIE_URL?.trim() || "http://127.0.0.1:3425").replace(/\/+$/, "");
@@ -57,6 +69,8 @@ function magpieEditor(env) {
     name: "Magpie",
     model,
     configError,
+    // What the brief for setting up .env may say: addresses and names, never the key.
+    setup: { provider: "magpie", ...shownAddress(base), model, hasKey: Boolean(env.MAGPIE_API_KEY?.trim()), remote: !local },
     async check() {
       const catalog = await requestJson(`${apiUrl}/models?kind=image`, "无法读取 Magpie 图像模型列表", {
         headers,
@@ -100,6 +114,15 @@ function geminiEditor(env) {
     name: "Nano Banana",
     model,
     configError: env.GEMINI_API_KEY?.trim() ? null : "请在 .env 配置 GEMINI_API_KEY",
+    // An unset base URL means Google's own endpoint, so only a configured one is worth repeating.
+    setup: {
+      provider: "gemini",
+      // An unset base URL means Google's own endpoint; a configured one is what the brief has to repeat.
+      ...(env.GEMINI_BASE_URL?.trim() ? shownAddress(url) : { url: "", urlHidden: false }),
+      gateway: generateContent,
+      model,
+      hasKey: Boolean(env.GEMINI_API_KEY?.trim()),
+    },
     async edit(input, instruction) {
       const image = input.toString("base64");
       if (generateContent) {
@@ -189,6 +212,7 @@ export function createProviders(env) {
     imageEditor: editor.name,
     model: editor.model,
     imageConfigError: editor.configError,
+    imageSetup: editor.setup,
     comfyUrl,
     requirements: { nodes: workflowNodes, models: workflowModels },
     inspectComfy,
