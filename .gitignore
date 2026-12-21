@@ -3,5 +3,13 @@ dist/
 data/
 .env
 .env.local
+.env.*.local
 .DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.log
 __pycache__/
+# ComfyUI installed into the project folder with --install-dir.
+comfy-tatami/

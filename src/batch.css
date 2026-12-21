@@ -111,6 +111,7 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   border:1px solid #3b352a; border-radius:6px; background:#17150f; color:#dcd4c4; font:11px/1.6 var(--studio-mono);
 }
 .inspector-footer { padding:12px 20px 20px; }
+.inspector-footer .batch-button:not(.primary) { width: 100%; margin-bottom: 8px; }
 .action-note { margin: 0 0 8px; color: #b6b6b6; font-size: 11px; }
 .batch-alert { margin: 0 0 9px; padding: 8px 9px; border: 1px solid #4e4e4e; border-radius: 7px; background: #252525; color: #cecece; overflow-wrap: anywhere; font-size: 12px; }
 .error-list { list-style-position: inside; list-style-type: disc; max-height: 110px; overflow-y: auto; }

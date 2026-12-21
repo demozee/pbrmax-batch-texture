@@ -171,6 +171,9 @@ export default function MaterialViewport({
   const [fallback, setFallback] = useState(false);
   // A colour that failed to load is not held against the next one.
   useEffect(() => setFallback(false), [color]);
+  // The picture of the flat fallback could not be read either.
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [color]);
   useEffect(() => { onFlat?.(noWebgl ? "webgl" : fallback ? "image" : null); }, [noWebgl, fallback, onFlat]);
 
   // Where the model sits in the canvas: a little above the middle, clear of the toolbar at the foot. The versions
@@ -346,7 +349,11 @@ export default function MaterialViewport({
         studio.dispose();
         pmrem.dispose();
       material.dispose();
+      // The key light's shadow map is its own, and the context is given back at once: the viewport is rebuilt
+      // for every texture and every version, and a browser keeps only so many contexts.
+      key.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       engine.current = null;
     };
@@ -379,7 +386,9 @@ export default function MaterialViewport({
       // what to retire.
       state.textures = materialSlots.flatMap(name => state.material[name] ? [state.material[name]] : []);
     };
-    state.material.visible = hideColor;
+    // A model that already wears a colour keeps it until the next one has been read; only a viewport that has
+    // nothing to show yet stays empty until then.
+    state.material.visible = hideColor || !state.material.map;
     state.material.needsUpdate = true;
     state.material.normalScale.set(0.85, normalY * 0.85);
     state.material.bumpScale = 0.035;
@@ -449,8 +458,10 @@ export default function MaterialViewport({
     <div className="material-viewport">
       <div ref={container} className="material-canvas" aria-label={`${label} · 3D 材质模型`} role="img" />
       {(noWebgl || fallback) && <div className="material-fallback">
-        <img src={color} alt={label} />
-        <span>平面预览</span>
+        {broken ? <span role="alert">这张图加载不出来</span> : <>
+          <img src={color} alt={label} onError={() => setBroken(true)} />
+          <span>平面预览</span>
+        </>}
       </div>}
     </div>
   );

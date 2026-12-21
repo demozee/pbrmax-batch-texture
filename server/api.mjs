@@ -1,6 +1,6 @@
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 import JSZip from "jszip";
 import sharp from "sharp";
 import { createProviders } from "./providers.mjs";
@@ -151,8 +151,25 @@ export function createBatchApi(env = process.env) {
   const statePath = join(dataDir, "tasks.json");
   const providers = createProviders(env);
   mkdirSync(dataDir, { recursive: true });
-  // tasks.json became an object when projects were added; an array is a file from before that.
-  const stored = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
+  // tasks.json became an object when projects were added; an array is a file from before that. A file that cannot be
+  // read is put beside the others under a name of its own instead of stopping every start: the textures and the
+  // results stay where they are, the list begins empty, and the status says what happened.
+  let dataError = null;
+  function readState() {
+    if (!existsSync(statePath)) return {};
+    try {
+      const parsed = JSON.parse(readFileSync(statePath, "utf8").replace(/^\uFEFF/, ""));
+      if (!parsed || typeof parsed !== "object") throw new Error("内容不是一个记录");
+      return parsed;
+    } catch (error) {
+      const aside = `${statePath}.corrupt-${timeToken(Date.now())}`;
+      renameSync(statePath, aside);
+      dataError = `数据记录 tasks.json 读不出来（${error.message}），已另存为 ${basename(aside)}。贴图和结果文件都还在数据目录里，项目列表暂时是空的`;
+      console.error(`PBRMAX: ${dataError}`);
+      return {};
+    }
+  }
+  const stored = readState();
   const tasks = Array.isArray(stored) ? stored : stored.tasks ?? [];
   const projects = Array.isArray(stored) ? [] : stored.projects ?? [];
   let running = false;
@@ -458,9 +475,10 @@ export function createBatchApi(env = process.env) {
       }
       update(task, { status: "generating", hasEdited: true });
       const maps = task.outputMode === "hybrid" ? hybridMaps : mapIds;
-      // Tatami works at the size of its input. A source above 2K, which only 混合 PBR can hand over, is fed at 2K
-      // and the maps are scaled back up to it.
-      const rescale = Math.max(task.width, task.height) > 2048;
+      // 混合 PBR is the one mode that hands Tatami a source above 2K, and the only one whose maps have to match the
+      // size of the package's own: it is fed at 2K and its maps are scaled back up. The maps of 整套 PBR come out
+      // at the size Tatami made them, like the edit they were read off.
+      const rescale = task.outputMode === "hybrid" && Math.max(task.width, task.height) > 2048;
       let input = readFileSync(editedPath);
       if (rescale) input = await sharp(input).resize({ width: 2048, height: 2048, fit: "inside" }).png().toBuffer();
       let generated;
@@ -486,12 +504,22 @@ export function createBatchApi(env = process.env) {
     }
   }
 
+  // What is queued goes again by itself once a record could not be written (a full disk, a file held by another
+  // program), instead of the rest waiting for the next start.
+  let resumeTimer = null;
   async function drain() {
     if (running) return;
     running = true;
     try {
       for (let task = tasks.find(item => item.status === "queued"); task; task = tasks.find(item => item.status === "queued")) {
-        await processTask(task);
+        try {
+          await processTask(task);
+        } catch (error) {
+          // Only a failed write gets here: a texture that fails is recorded, not thrown, and stays failed.
+          console.error(`PBRMAX queue: ${error.message}; the rest is picked up again in 5 s`);
+          resumeTimer ??= setTimeout(() => { resumeTimer = null; kick(); }, 5000);
+          return;
+        }
       }
     } finally {
       running = false;
@@ -593,9 +621,12 @@ export function createBatchApi(env = process.env) {
     const outputMaps = task.outputMode === "edit-only" ? [] : fromPackage ? keptMaps : mapIds;
     const ids = ["edited", ...outputMaps];
     // Size and depth are read from the files themselves, so that the names and the note tell what is really there.
+    // A file that is gone is refused here, before the ZIP starts going out under a 200.
     const pictures = {};
     for (const id of ids) {
-      pictures[id] = await sharp(imageFile(task, id).file).metadata().catch(() => null);
+      const { file } = imageFile(task, id);
+      if (!existsSync(file)) throw new HttpError(409, "有结果文件已不在数据目录里，无法打包");
+      pictures[id] = await sharp(file).metadata().catch(() => null);
     }
     const size = pictures.edited ?? Object.values(pictures).find(Boolean);
     const width = size?.width ?? task.width, height = size?.height ?? task.height;
@@ -678,6 +709,8 @@ export function createBatchApi(env = process.env) {
           model: providers.model,
           imageEditor: providers.imageEditor,
           imageConfigError: demo ? null : providers.imageConfigError,
+          // Set when the record of tasks and projects could not be read at start.
+          dataError,
           // What 整套 PBR still needs; demo mode generates maps locally.
           comfy: demo ? null : {
             url: providers.comfyUrl, ...providers.requirements,
@@ -825,16 +858,18 @@ export function createBatchApi(env = process.env) {
           throw new HttpError(409, "这个项目已经处理过");
         }
         const chosen = tasks.filter(task => task.projectId === projectId && task.status === "draft");
-        // Both modes that keep the package's maps need no ComfyUI for them; 混合 PBR still runs Tatami for two channels.
+        // 沿用原贴图 needs no ComfyUI; 混合 PBR still runs Tatami for two channels. Every live run has the picture
+        // edited first, so the image provider is asked for each time.
         const needsPackage = outputMode === "reuse-maps" || outputMode === "hybrid";
-        if (!demo && outputMode !== "reuse-maps") await providers.check({ includeMaps: outputMode !== "edit-only" })
+        if (!demo) await providers.check({ includeMaps: outputMode !== "edit-only" && outputMode !== "reuse-maps" })
           .catch(error => { throw new HttpError(503, error.message); });
         if (needsPackage && chosen.some(task => !Object.keys(task.sourceMaps ?? {}).length)) {
           throw new HttpError(400, `${outputMode === "hybrid" ? "混合 PBR " : "沿用原贴图"}需要素材包里的其他贴图通道。请导入带完整贴图的 ZIP，或改选其他输出方式。`);
         }
         Object.assign(project, { prompt, outputMode, startedAt: Date.now() });
         for (const task of chosen) Object.assign(task, { status: "queued", prompt, outputMode, error: null });
-        save();
+        // The run does not wait on the record being written: the queue writes it again as each texture moves on.
+        try { save(); } catch (error) { console.error(`PBRMAX: tasks.json could not be written (${error.message}); it is written with the next change`); }
         json(res, 202, { count: chosen.length, projectId: project.id });
         return kick();
       }
@@ -859,10 +894,30 @@ export function createBatchApi(env = process.env) {
       if (!task) throw new HttpError(404, "任务不存在");
 
       if (method === "POST" && route[2] === "retry") {
-        if (!demo && task.outputMode !== "reuse-maps") await providers.check({ includeMaps: task.outputMode !== "edit-only" })
-          .catch(error => { throw new HttpError(503, error.message); });
         if (task.status !== "failed") throw new HttpError(409, "此任务当前无法重试");
-        update(task, { status: "queued", error: null });
+        // A run that was refused because the edit changed the picture's structure comes back as 整套 PBR from here,
+        // without importing the package again. Nothing else about a run can change once it has started.
+        const next = { status: "queued", error: null };
+        if (req.headers["content-type"] === "application/json") {
+          let payload;
+          try { payload = JSON.parse(await readBody(req, 1024)) || {}; } catch { throw new HttpError(400, "请求格式无效"); }
+          if (payload.outputMode !== undefined) {
+            if (!["reuse-maps", "hybrid"].includes(task.outputMode) || payload.outputMode !== "pbr") {
+              throw new HttpError(400, "失败后只能改用「整套 PBR」重试");
+            }
+            // A new set of maps is a new ComfyUI job, and the edit is no longer measured against the source.
+            Object.assign(next, { outputMode: "pbr", promptId: null, aligned: false, alignment: null });
+          }
+        }
+        const mode = next.outputMode ?? task.outputMode;
+        if (!demo) await providers.check({ includeMaps: mode !== "edit-only" && mode !== "reuse-maps" })
+          .catch(error => { throw new HttpError(503, error.message); });
+        if (next.outputMode) {
+          // The project says which way it ran; it follows while no texture of it finished any other way.
+          const project = projects.find(item => item.id === task.projectId);
+          if (project && !tasks.some(item => item !== task && item.projectId === project.id && item.outputMode !== "pbr")) project.outputMode = "pbr";
+        }
+        update(task, next);
         json(res, 202, publicTask(task));
         return kick();
       }

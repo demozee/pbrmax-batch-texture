@@ -133,6 +133,8 @@ function geminiEditor(env) {
           "x-goog-api-key": env.GEMINI_API_KEY,
           "Api-Revision": "2026-05-20",
         },
+        // The key must not follow a redirect to another host.
+        redirect: "error",
         signal: AbortSignal.timeout(300_000),
         body: JSON.stringify({
           model,
@@ -257,6 +259,15 @@ export function createProviders(env) {
         const history = await comfy(`/history/${encodeURIComponent(promptId)}`);
         const record = history[promptId];
         if (!record) {
+          // A job ComfyUI no longer holds — it was restarted, or its lists were cleared — would otherwise be waited
+          // for until the deadline on every retry. Saying so ends the task, and the retry submits a new job.
+          const queue = await comfy("/queue");
+          const held = [...(queue.queue_running ?? []), ...(queue.queue_pending ?? [])].some(entry => entry?.[1] === promptId);
+          if (!held) {
+            const error = new Error("ComfyUI 里已经没有这个任务（服务可能重启过）。重试会重新提交");
+            error.terminal = true;
+            throw error;
+          }
           await delay(1500);
           continue;
         }

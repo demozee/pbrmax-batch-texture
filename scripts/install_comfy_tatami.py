@@ -337,7 +337,7 @@ def fetch_comfyui(comfy_dir, dry):
             try:
                 download_file(COMFY_ZIP, archive)
             except OSError as error:
-                archive.unlink()
+                archive.unlink(missing_ok=True)
                 fail(f"下载 ComfyUI 失败（{error}）。可以设置代理环境变量（HTTPS_PROXY）后重跑，"
                      f"或者用浏览器下载 {COMFY_ZIP}，改名为 comfyui.zip 放到 {comfy_dir.parent} 再重跑。")
     if dry:

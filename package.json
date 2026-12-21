@@ -4,13 +4,14 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
     "dev": "vite",
-    "dev:demo": "PBR_MODE=demo vite",
+    "dev:demo": "vite --mode demo",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.mjs",
+    "start:demo": "node --env-file-if-exists=.env server/index.mjs --demo",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -19,7 +20,7 @@
     "motion": "^12.23.24",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.6",
     "three": "0.180.0"
   },
   "devDependencies": {

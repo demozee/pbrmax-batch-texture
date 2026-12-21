@@ -781,8 +781,9 @@ export default function BatchApp() {
         const [tasks, list, state] = await Promise.all([
           batchApi.list(controller.signal), batchApi.projects(controller.signal), batchApi.status(controller.signal),
         ]);
-        if (generation === pollGeneration.current) setJobs(tasks);
-        setProjects(list);
+        // An answer that was already on its way when something was started, made or deleted is older than what the
+        // page holds now; the next one brings the rest.
+        if (generation === pollGeneration.current) { setJobs(tasks); setProjects(list); }
         setStatus(state);
         setServerError("");
       } catch (error) {
@@ -861,16 +862,16 @@ export default function BatchApp() {
   // The create page is the open project: its textures, its instruction and its results. Another version of the
   // material that is open keeps the preview as it is, the mode and the picked thumbnail alike, so the versions are
   // compared in one view; a thumbnail the new version does not have yet falls back to the default one. Anything
-  // else opens on the model. `known` is the list of projects to look the version up in, when it is newer than
-  // the one in state, as right after the version was made.
-  function openProject(id: string, known = projects) {
+  // else opens on the model. `known` is the list of projects to look the version up in, and `knownJobs` its
+  // textures, when they are newer than the ones in state, as right after the version was made.
+  function openProject(id: string, known = projects, knownJobs = jobs) {
     const target = known.find(item => item.id === id);
     const keeps = Boolean(open && target) && (target.material ?? target.id) === (open.material ?? open.id);
     setOpenId(id);
     setPage("create");
     if (!keeps) setViewMode("material");
     setNote(resultNote(target));
-    showTask(jobs.find(task => task.projectId === id)?.id ?? "", keeps);
+    showTask(knownJobs.find(task => task.projectId === id)?.id ?? "", keeps);
   }
 
   // A case opens a project of its own, with its source image, instruction and output mode. It takes the place of a
@@ -896,9 +897,13 @@ export default function BatchApp() {
       const made = await batchApi.derive(source.id, { file: drag.file, ...(drag.taskId ? { taskId: drag.taskId } : {}) });
       const list = await batchApi.projects();
       const created = list.find(project => project.id === made.projectId);
-      setProjects(list);
       if (!created) throw new Error("新一版没有建成");
-      openProject(created.id, list);
+      // The new version's textures go straight onto the list, so the canvas opens on the first of them rather than on
+      // a library sample until the next poll brings them.
+      pollGeneration.current++;
+      setProjects(list);
+      setJobs(previous => [...previous.filter(task => !made.tasks.some(item => item.id === task.id)), ...made.tasks]);
+      openProject(created.id, list, made.tasks);
       setNotice(`已新建第 ${created.version} 版，起点是${drag.label}。写下这次要怎么改`);
     });
   }
@@ -996,9 +1001,10 @@ export default function BatchApp() {
   const open = projects.find(project => project.id === openId);
   const projectTasks = open ? jobs.filter(task => task.projectId === open.id) : [];
   const drafts = projectTasks.filter(task => task.status === "draft");
-  // 沿用原贴图 and 混合 PBR only make sense for textures that arrived with the rest of their package. They are shown
-  // only then, or for a project that ran with one of them (2026-12-20 按用户要求改，原来一直在，不可用时置灰).
-  const canReuse = drafts.some(task => Boolean(task.sourceMaps?.length));
+  // 沿用原贴图 and 混合 PBR only make sense for textures that arrived with the rest of their package, and the server
+  // takes a project only as a whole: they are shown when every texture still to run has its maps, or for a project
+  // that ran with one of them (2026-12-20 按用户要求改，原来一直在，不可用时置灰)。
+  const canReuse = drafts.length > 0 && drafts.every(task => Boolean(task.sourceMaps?.length));
   const reuseOffered = canReuse || outputMode === "reuse-maps" || outputMode === "hybrid";
   // They are only offered while a queued texture has maps; fall back to 整套 PBR once none does. A project that has
   // run keeps the mode it ran with, even though it no longer has a queued texture to tell.
@@ -1009,6 +1015,9 @@ export default function BatchApp() {
   // Ran once, and nothing is left to wait for.
   const started = Boolean(open?.started);
   const finished = started && !running && !drafts.length;
+  // Every failure ran with the package's own maps, so going again as 整套 PBR is a way out for all of them.
+  const switchable = finished && open.failed > 0 && projectTasks.filter(task => task.status === "failed")
+    .every(task => task.outputMode === "reuse-maps" || task.outputMode === "hybrid");
   // While the open project is watched, the note that said it had started gives way to how it ended.
   const wasRunning = useRef(false);
   useEffect(() => {
@@ -1028,8 +1037,12 @@ export default function BatchApp() {
     const saved = readForm(open.fields, open.prompt);
     setObjectText(saved.text);
     setVars(saved.vars);
-    if (open.outputMode) setOutputMode(!open.started && open.outputMode === "edit-only" ? "pbr" : open.outputMode);
   }, [open?.id]);
+  // The way a project ran is the server's to say, and it can change under the page: a failure retried as 整套 PBR.
+  // A project that had chosen 仅改图 before it was removed (2026-12-20) and has not run goes with 整套 PBR.
+  useEffect(() => {
+    if (open?.outputMode) setOutputMode(!open.started && open.outputMode === "edit-only" ? "pbr" : open.outputMode);
+  }, [open?.id, open?.outputMode]);
   // …and saved as it is typed, so it is still there when the project is reopened. A project that has not chosen
   // an output mode yet counts as agreeing with the form: merely looking at it must not write to it. The sentence
   // is made from the form, so the form alone decides whether anything changed.
@@ -1037,13 +1050,15 @@ export default function BatchApp() {
   useEffect(() => {
     if (!open || open.started) return;
     if ((open.outputMode === null || open.outputMode === outputMode) && savedForm === JSON.stringify(form)) return;
-    const timer = setTimeout(() => {
+    const save = () => {
       if (starting.current) return;
       batchApi.updateProject(open.id, { prompt, outputMode, fields: form })
         .then(project => setProjects(previous => previous.map(item => item.id === project.id ? project : item)))
         .catch(() => {});
-    }, 500);
-    return () => clearTimeout(timer);
+    };
+    const timer = setTimeout(save, 500);
+    // Leaving for another project before the delay is up takes the edit with it unless it is written out here.
+    return () => { clearTimeout(timer); if (openIdRef.current !== open.id) save(); };
   }, [open?.id, open?.started, open?.prompt, open?.outputMode, savedForm, prompt, objectText, vars, outputMode]);
   // The canvas shows a texture of the open project; with no project open it shows the library sample.
   const selected = jobs.find(task => task.id === selectedId && task.projectId === openId);
@@ -1235,12 +1250,16 @@ export default function BatchApp() {
     });
   }
 
-  // A finished project with failures goes again in one go; only the failed textures return to the queue.
-  async function retryFailed() {
+  // A finished project with failures goes again in one go; only the failed textures return to the queue. Those that
+  // ran with the package's own maps can go again as 整套 PBR instead: that is what the refusal of an edit which
+  // changed the picture's structure asks for, and the output mode itself cannot be changed once a project has run.
+  async function retryFailed(outputMode?: "pbr") {
     const failed = projectTasks.filter(task => task.status === "failed");
     await action("正在重试", async () => {
-      for (const task of failed) record(await batchApi.retry(task.id));
-      setNotice(`已将 ${failed.length} 张失败的贴图重新加入处理`);
+      for (const task of failed) record(await batchApi.retry(task.id, outputMode));
+      setNotice(outputMode
+        ? `已将 ${failed.length} 张失败的贴图改用整套 PBR 重新加入处理`
+        : `已将 ${failed.length} 张失败的贴图重新加入处理`);
     });
   }
 
@@ -1456,6 +1475,7 @@ export default function BatchApp() {
             {status?.mode === "demo" && <p className="action-note">演示模式：结果由本地模拟生成</p>}
             {serverError && <div className="batch-alert" role="alert">{serverError}</div>}
             {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
+            {status?.dataError && <div className="batch-alert" role="alert">{status.dataError}</div>}
             {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
             {busy && <p role="status" className="action-note">{busy}…</p>}
             {note && !busy && !note.tone && <p role="status" className="action-note">{note.text}</p>}
@@ -1463,9 +1483,13 @@ export default function BatchApp() {
             {running > 0 ? <button type="button" className="batch-button primary" disabled>
               <LoaderCircle size={16} className="spinning" /> 处理中 {progress}
             </button> : finished ? (open.failed > 0
-              ? <button type="button" className="batch-button primary" disabled={Boolean(busy)} onClick={() => void retryFailed()}>
-                <RotateCcw size={15} /> 重试失败项（{open.failed}）
-              </button>
+              ? <>
+                {switchable && <button type="button" className="batch-button" disabled={Boolean(busy)}
+                  onClick={() => void retryFailed("pbr")}><Sparkles size={15} /> 改用整套 PBR 重试</button>}
+                <button type="button" className="batch-button primary" disabled={Boolean(busy)} onClick={() => void retryFailed()}>
+                  <RotateCcw size={15} /> 重试失败项（{open.failed}）
+                </button>
+              </>
               : <a className="batch-button primary" href={open.downloadUrl ?? batchApi.download()}>
                 <ArrowDownToLine size={16} /> 下载项目 ZIP（{open.completed}）
               </a>)
@@ -1556,7 +1580,7 @@ export default function BatchApp() {
                         <MaterialViewport
                           key={label} color={materialColor} hideColor={false} normal={wornMaps.normal}
                           height={wornMaps.height} roughness={wornMaps.roughness} ao={wornMaps.ao}
-                          normalY={selected && status?.mode === "live" ? -1 : 1}
+                          normalY={selected && status?.mode === "live" && selected.outputMode === "pbr" ? -1 : 1}
                           shape={shape} repeat={repeat} reset={reset} label={label} onFlat={setFlatModel}
                           environment={environment} environmentBackground={environmentBackground}
                           onEnvironmentReady={environmentReady} onEnvironmentError={reportEnvironment}

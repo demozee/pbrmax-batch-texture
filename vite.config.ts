@@ -5,6 +5,8 @@ import { createBatchApi } from "./server/api.mjs";
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ""), ...process.env };
+  // `pnpm run dev:demo` runs `vite --mode demo`: a script cannot set a variable in front of a command on every shell (cmd on Windows).
+  if (mode === "demo") env.PBR_MODE = "demo";
 
   return {
     plugins: [

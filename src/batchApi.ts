@@ -81,6 +81,8 @@ export interface ServiceStatus {
   model: string;
   imageEditor: string;
   imageConfigError: string | null;
+  // Set when the record of tasks and projects could not be read when the server started.
+  dataError?: string | null;
   comfy: ComfySetup | null;
 }
 
@@ -128,7 +130,11 @@ export const batchApi = {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids, prompt, outputMode }),
   }),
-  retry: (id: string) => call<BatchTask>(`/tasks/${id}/retry`, { method: "POST" }),
+  // A failed texture goes back into the queue. One that ran with the package's own maps can be sent back as
+  // 整套 PBR instead, which is what the refusal of a structure-changing edit asks for.
+  retry: (id: string, outputMode?: "pbr") => call<BatchTask>(`/tasks/${id}/retry`, outputMode
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ outputMode }) }
+    : { method: "POST" }),
   // The next version of a material: what an earlier version made becomes the input of a new project, its edited
   // picture by default, or of one texture of it when taskId is given.
   derive: (projectId: string, options: { file: "edited" | "original"; taskId?: string }) => call<{ projectId: string; tasks: BatchTask[] }>(`/projects/${projectId}/derive`, {
