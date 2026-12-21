@@ -534,6 +534,26 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   .case-bubble { flex:none; width:min(84vw,30em); padding:12px 14px; font-size:14px; }
   .case-bubble::before { top:auto; left:50%; bottom:-6px; margin:0 0 0 -6px; border:0; border-right:1px solid #3d3d3d; border-bottom:1px solid #3d3d3d; }
 }
+
+/* The tour of the create page: the rest of the page goes dark behind a cut-out that follows the step's
+   target, and the step's card sits over the dark or inside the cut-out. */
+.tour-spot { position:fixed; z-index:40; border-radius:12px; border:1.5px solid #c0c0c0;
+  box-shadow:0 0 0 200vmax rgba(7,7,7,.66); pointer-events:none; }
+.tour-card { position:fixed; z-index:41; width:min(320px, calc(100vw - 32px)); padding:14px 16px 16px;
+  border-radius:12px; border:1px solid #3d3d3d; background:#1f1f1f; box-shadow:0 18px 40px rgba(0,0,0,.6); }
+.tour-card:focus { outline:none; }
+.tour-count { margin:0 0 6px; color:var(--studio-muted); font-size:10.5px; }
+.tour-card h3 { margin:0 0 8px; font-size:13px; font-weight:650; }
+.tour-text { margin:0 0 12px; color:var(--studio-secondary); font-size:12px; line-height:1.6; }
+.tour-actions { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
+.tour-actions button { display:inline-flex; align-items:center; gap:5px; padding:6px 11px; border-radius:8px;
+  border:1px solid #363636; background:#262626; color:var(--studio-ink); font-size:12px; cursor:pointer; }
+.tour-actions button:hover { background:#303030; }
+.tour-actions .tour-skip { margin-right:auto; border-color:transparent; background:none; color:var(--studio-muted); }
+.tour-actions .tour-skip:hover { background:#2b2b2b; color:var(--studio-ink); }
+.tour-actions .tour-next { background:var(--studio-ink); color:#111; border-color:transparent; }
+.tour-actions .tour-next:hover { background:white; }
+
 @media (max-width:760px) {
   .studio-grid { height:auto; grid-template-columns:minmax(0,1fr); }
   .studio-grid.is-wide { grid-template-columns:minmax(0,1fr); }

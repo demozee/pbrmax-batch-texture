@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, Copy, Ellipsis, Folders, Grid2X2,
+  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, CircleHelp, Copy, Ellipsis, Folders, Grid2X2,
   House, Image as ImageIcon, Layers3, LoaderCircle, Pencil, Play, Plus, RotateCcw, ScanLine, Sparkles, Sun,
   Trash2, Upload, X,
 } from "lucide-react";
@@ -13,6 +13,7 @@ import {
   type Finish, type Layout, type PromptForm, type PromptVars, type Style, type Wear,
 } from "./promptForm";
 import type { FlatReason, PreviewShape } from "./components/MaterialViewport";
+import { Onboarding } from "./components/Onboarding";
 import "./batch.css";
 
 const MaterialViewport = lazy(() => import("./components/MaterialViewport"));
@@ -622,6 +623,8 @@ export default function BatchApp() {
   const [flatModel, setFlatModel] = useState<FlatReason | null>(null);
   const [hinted, setHinted] = useState(false);
   const [library, setLibrary] = useState(false);
+  // The tour of the create page asks to be shown again; the first visit shows it without being asked.
+  const [tourRun, setTourRun] = useState(0);
   // The instruction is typed in two parts: the main box and the variables under it. `prompt` is the sentence they make.
   const [objectText, setObjectText] = useState("");
   const [vars, setVars] = useState<PromptVars>(noVars);
@@ -1367,6 +1370,9 @@ export default function BatchApp() {
             onClick={() => { setPage("create"); setLibrary(false); }}><Box size={18} /></button>
           <button type="button" aria-label="项目" title="项目" aria-pressed={view === "projects"}
             onClick={() => setPage("projects")}><Folders size={18} /></button>
+          {/* The tour of the create page, again for whoever wants it. */}
+          <button type="button" aria-label="新手引导" title="再看一遍新手引导"
+            onClick={() => { setPage("create"); setTourRun(tourRun + 1); }}><CircleHelp size={18} /></button>
         </nav>
 
         {view === "create" && <aside className="studio-inspector" aria-label="批量设置">
@@ -1381,7 +1387,7 @@ export default function BatchApp() {
             {parent && parentExists && parent.file === "edited" && <button type="button" className="text-action" onClick={() => openProject(parent.projectId)}>查看第 {parent.version} 版</button>}
           </p>}
           <div className="inspector-scroll">
-            <section className="inspector-group">
+            <section className="inspector-group" data-tour="input">
               <div className="inspector-heading"><h3>输入贴图</h3>
                 <button type="button" className="text-action" onClick={() => setLibrary(true)}>示例材质 <ArrowUpRight size={12} /></button>
               </div>
@@ -1411,7 +1417,7 @@ export default function BatchApp() {
                   onClick={() => { setObjectText(samplePrompt); setVars(noVars); }}>示例指令</button>}
               </div>
               {/* Once the project has run, the box holds the sentence that was sent. */}
-              <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000}
+              <textarea id="batch-prompt" className="batch-field" rows={4} maxLength={2000} data-tour="instruction"
                 value={started ? open?.prompt ?? "" : objectText} readOnly={started} onChange={event => setObjectText(event.target.value)}
                 placeholder="写这张贴图是什么、要改成什么。例如：混凝土方砖改成赤陶砖" />
               {!started && <>
@@ -1472,7 +1478,7 @@ export default function BatchApp() {
             {(outputMode === "pbr" || outputMode === "hybrid") && !started && status?.comfy && <ComfyNotice comfy={status.comfy} />}
           </div>
 
-          <div className="inspector-footer">
+          <div className="inspector-footer" data-tour="generate">
             {status?.mode === "demo" && <p className="action-note">演示模式：结果由本地模拟生成</p>}
             {serverError && <div className="batch-alert" role="alert">{serverError}</div>}
             {status?.imageConfigError && <div className="batch-alert" role="alert">{status.imageConfigError}</div>}
@@ -1536,7 +1542,7 @@ export default function BatchApp() {
               )}
             </section>
           ) : (<>
-            <section className={`viewer ${library ? "" : "is-canvas"}`} aria-label={library ? "示例材质" : "材质预览"}>
+            <section className={`viewer ${library ? "" : "is-canvas"}`} aria-label={library ? "示例材质" : "材质预览"} data-tour="viewer">
               {library ? (
                 <>
                   <div className="viewer-heading">
@@ -1708,6 +1714,7 @@ export default function BatchApp() {
             </section>
           </>)}
         </div>
+        <Onboarding active={view === "create"} run={tourRun} />
       </main>
     </div>
   );
