@@ -46,6 +46,34 @@
   }, { rootMargin: "-15% 0px -75% 0px" });
   topLinks.forEach(a => spy.observe(document.querySelector(a.getAttribute("href"))));
 
+  // --- Agent briefs: docs/briefs.js is generated from the workbench's own functions, so the text is the same ---
+  document.querySelectorAll(".brief").forEach(box => {
+    const text = (window.PbrBriefs ?? {})[box.dataset.brief] ?? "";
+    const pre = box.querySelector("pre");
+    const copied = box.querySelector(".copied");
+    pre.textContent = text;
+    const say = message => {
+      copied.textContent = message; copied.hidden = false;
+      clearTimeout(say.timer);
+      say.timer = setTimeout(() => { copied.hidden = true; }, 3500);
+    };
+    box.querySelector(".copy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        say("已复制，粘贴给你的 AI 编程助手");
+      } catch {
+        // The clipboard was refused: show the text and select it, so Ctrl+C still works.
+        box.querySelector("details").open = true;
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        say("浏览器没有允许自动复制，已选中全文，请按 Ctrl+C");
+      }
+    });
+  });
+
   // --- Test checklist: the ticks stay with this browser ---
   const box = document.getElementById("checklist-box");
   const inputs = [...box.querySelectorAll("input")];

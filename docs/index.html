@@ -26,6 +26,7 @@
     <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" spellcheck="false">
     <nav class="toc" id="toc">
       <a href="#quickstart">快速开始<small>演示模式，约 5 分钟</small></a>
+      <a href="#agent">交给 AI 助手<small>三段指令，按顺序复制</small></a>
       <a href="#live">接入真实模式<small>图像接口 + ComfyUI</small></a>
       <a href="#tour">界面导览</a>
       <a href="#guide">功能指南</a>
@@ -54,6 +55,7 @@
       <p class="hero-sub">在本地浏览器里运行。导入材质贴图，用中文写要改成什么，得到改图结果和底色、法线、高度、粗糙度、环境遮蔽五个通道，打成一个 ZIP 带走。</p>
       <p class="hero-actions">
         <a class="pill" href="#quickstart">快速开始 →</a>
+        <a class="pill" href="#agent">让 AI 助手帮我配置 →</a>
         <a class="pill ghost" href="#live">接入真实模式 →</a>
       </p>
       <ul class="hero-points">
@@ -139,9 +141,41 @@ pnpm install</code></pre>
       <p class="note">演示模式的改图结果是本地模拟（整体颜色偏移），不代表真实效果。要看真实生成，接着看下一节。</p>
     </section>
 
+    <section id="agent">
+      <h2>交给 AI 助手</h2>
+      <p class="lead">不想自己配？把下面三段话<b>按顺序</b>复制给你用的 AI 编程助手（它要在工作台项目目录里工作）。每段都是自包含的，末尾带验收步骤；密钥默认留空，由你自己填进 <code>.env</code>。</p>
+      <ol class="briefs">
+        <li>
+          <h3>把工作台跑起来</h3>
+          <p>让助手获取代码、安装依赖、用演示模式启动。不需要密钥和显卡。</p>
+          <div class="brief" data-brief="start">
+            <button type="button" class="pill copy">复制启动指令</button><span class="copied" hidden>已复制</span>
+            <details><summary>查看指令内容</summary><pre></pre></details>
+          </div>
+        </li>
+        <li>
+          <h3>连接公司图像接口</h3>
+          <p>把公司网关的地址和模型名写进 <code>.env</code>。工作台左栏底部的「复制配置指令」复制的就是这一段。</p>
+          <div class="brief" data-brief="image">
+            <button type="button" class="pill copy">复制配置指令</button><span class="copied" hidden>已复制</span>
+            <details><summary>查看指令内容</summary><pre></pre></details>
+          </div>
+        </li>
+        <li>
+          <h3>安装 ComfyUI</h3>
+          <p>在带 NVIDIA 显卡的机器上装 ComfyUI 和 Tatami 权重（约 30 GB）。工作台「输出方式」下方的「复制安装指令」复制的就是这一段。</p>
+          <div class="brief" data-brief="comfy">
+            <button type="button" class="pill copy">复制安装指令</button><span class="copied" hidden>已复制</span>
+            <details><summary>查看指令内容</summary><pre></pre></details>
+          </div>
+        </li>
+      </ol>
+      <p class="callout">三段是三件事：<b>启动指令</b>只把工作台跑起来，<b>配置指令</b>只填 <code>.env</code>，<b>安装指令</b>只装 ComfyUI，互不替代。工作台跑起来以后，还缺什么它会在左栏直接提示，并给出同样的两个按钮。</p>
+    </section>
+
     <section id="live">
       <h2>接入真实模式</h2>
-      <p class="lead">真实模式需要两样东西：<b>一个能改图的图像接口</b>（公司网关、Google 官方或 Magpie），和<b>一台装了 ComfyUI 的机器</b>（生成贴图通道）。没配好时工作台照常启动，缺什么页面上会直接告诉你。</p>
+      <p class="lead">真实模式需要两样东西：<b>一个能改图的图像接口</b>（公司网关、Google 官方或 Magpie），和<b>一台装了 ComfyUI 的机器</b>（生成贴图通道）。没配好时工作台照常启动，缺什么页面上会直接告诉你。下面是手动配置的方法；想交给 AI 助手，用上一节的两段指令。</p>
 
       <h3 id="live-api">图像接口（必须）</h3>
       <p>公司网关提供 Gemini 的 <code>/v1beta/models/&#123;模型&#125;:generateContent</code> 时，把 <code>.env.example</code> 复制为 <code>.env</code>，这样填：</p>
@@ -351,6 +385,7 @@ GEMINI_API_KEY=&lt;公司发给你的密钥&gt;</code></pre>
     </footer>
   </main>
 </div>
+<script src="briefs.js"></script>
 <script src="docs.js"></script>
 </body>
 </html>

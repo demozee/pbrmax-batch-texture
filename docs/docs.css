@@ -82,16 +82,26 @@ p { max-width: 68ch; }
 ul.tight { margin: 10px 0 0; padding-left: 20px; color: var(--secondary); }
 ul.tight li { margin: 5px 0; }
 
-/* Steps */
-.steps { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: step; }
-.steps li { position: relative; margin-top: 30px; padding-left: 50px; counter-increment: step; }
-.steps li::before {
+/* Steps: the quick start and the three agent briefs share the numbered circles. */
+.steps, .briefs { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li, .briefs li { position: relative; margin-top: 30px; padding-left: 50px; counter-increment: step; }
+.steps li::before, .briefs li::before {
   content: counter(step); position: absolute; left: 0; top: 0;
   width: 34px; height: 34px; display: grid; place-items: center;
   border: 1px solid #2f2f2f; border-radius: 999px; background: #111;
   color: var(--accent); font: 600 13px var(--mono);
 }
-.steps h3 { margin: 2px 0 8px; }
+.steps h3, .briefs h3 { margin: 2px 0 8px; }
+/* An agent brief: its copy button, a word when it worked, and the text itself behind a details. */
+.brief {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  margin-top: 10px; padding: 12px 14px; border: 1px solid #242424; border-radius: 12px; background: var(--panel);
+}
+.brief .copied { color: var(--secondary); font-size: 12.5px; }
+.brief details { flex-basis: 100%; min-width: 0; }
+.brief summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+/* The briefs are prose for an agent: wrap them like text rather than scrolling sideways. */
+.brief pre { margin: 8px 0 0; max-height: 30vh; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Code */
 pre {
@@ -173,5 +183,5 @@ code { padding: 1px 6px; border: 1px solid #262626; border-radius: 5px; backgrou
 }
 @media (max-width: 620px) {
   .legend, .pair { grid-template-columns: 1fr; }
-  .steps li { padding-left: 44px; }
+  .steps li, .briefs li { padding-left: 44px; }
 }

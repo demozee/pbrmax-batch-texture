@@ -2,7 +2,7 @@
 
 基于前端交接包的本地工作台。原有账户、管理面板和照片重建界面源码保留在项目中，当前入口直接打开批量贴图工作台。原交接说明见 [HANDOFF.md](HANDOFF.md)。
 
-面向使用者的文档在 [docs/](docs/) 目录，是一个零依赖的单页：直接打开 `docs/index.html`，或部署后访问 https://demozee.github.io/pbrmax-batch-texture/ （GitHub Pages，main 分支的 /docs）。快速开始、接入公司网关、界面导览、常见问题和测试清单都在那里；本 README 面向开发和接手的人。
+面向使用者的文档在 [docs/](docs/) 目录，是一个零依赖的单页：直接打开 `docs/index.html`，或部署后访问 https://demozee.github.io/pbrmax-batch-texture/ （GitHub Pages，main 分支的 /docs）。快速开始、接入公司网关、界面导览、常见问题和测试清单都在那里；本 README 面向开发和接手的人。想交给 AI 编程助手来配置，用文档里的「交给 AI 助手」一节：启动工作台、填写 .env、安装 ComfyUI 三段指令各带复制按钮，和生成页里「复制配置指令」「复制安装指令」两个按钮是同一份文本（都在 src/setupBriefs.ts，改完运行 `node scripts/build-docs-briefs.mjs` 更新文档）。
 
 ## 运行
 
