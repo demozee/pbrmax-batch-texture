@@ -110,12 +110,25 @@ textarea.batch-field { min-height: clamp(100px, calc(100vh - 800px), 185px); res
   display:block; field-sizing:content; width:100%; min-height:230px; margin-top:6px; padding:8px; resize:vertical;
   border:1px solid #3b352a; border-radius:6px; background:#17150f; color:#dcd4c4; font:11px/1.6 var(--studio-mono);
 }
-.inspector-footer { padding:12px 20px 20px; }
+/* With a notice holding three briefs, an expanded one would make the footer taller than the panel: it stops at the
+   panel's height and scrolls inside instead of pushing the title away. */
+.inspector-footer { padding:12px 20px 20px; max-height: calc(100% - 48px); overflow-y: auto; }
 .inspector-footer .batch-button:not(.primary) { width: 100%; margin-bottom: 8px; }
 /* A notice in the footer sits next to the button it explains; its expanded brief must not push the button off screen. */
 .inspector-footer .setup-notice { margin: 0 0 9px; }
 .inspector-footer .setup-notice .batch-button:not(.primary) { width: auto; margin: 0; }
 .inspector-footer .setup-details textarea { min-height: 140px; max-height: 30vh; overflow: auto; }
+.setup-brief + .setup-brief { margin-top: 10px; }
+
+/* The front end opened without a workbench service (GitHub Pages): one line on Home and 项目, the notice itself
+   being on the 生成 page. It takes the height from the grid so the page still fits the window. */
+.offline-banner {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:0 0 8px; padding:9px 9px 9px 14px;
+  border:1px solid #56482f; border-radius:14px; background:#221e16; color:#e4dccd; font-size:12.5px; line-height:1.5;
+}
+.offline-banner > span { flex:1 1 240px; }
+.offline-banner .batch-button { min-height:30px; margin:0; font-size:11px; }
+.studio-shell:has(> .offline-banner) .studio-grid { height: calc(100svh - 116px); min-height: 590px; }
 .action-note { margin: 0 0 8px; color: #b6b6b6; font-size: 11px; }
 .batch-alert { margin: 0 0 9px; padding: 8px 9px; border: 1px solid #4e4e4e; border-radius: 7px; background: #252525; color: #cecece; overflow-wrap: anywhere; font-size: 12px; }
 .error-list { list-style-position: inside; list-style-type: disc; max-height: 110px; overflow-y: auto; }

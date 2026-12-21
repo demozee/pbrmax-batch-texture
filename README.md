@@ -2,7 +2,7 @@
 
 基于前端交接包的本地工作台。原有账户、管理面板和照片重建界面源码保留在项目中，当前入口直接打开批量贴图工作台。原交接说明见 [HANDOFF.md](HANDOFF.md)。
 
-面向使用者的文档在 [docs/](docs/) 目录，是一个零依赖的单页：直接打开 `docs/index.html`，或部署后访问 https://demozee.github.io/pbrmax-batch-texture/ （GitHub Pages，main 分支的 /docs）。快速开始、接入公司网关、界面导览、常见问题和测试清单都在那里；本 README 面向开发和接手的人。想交给 AI 编程助手来配置，用文档里的「交给 AI 助手」一节：启动工作台、填写 .env、安装 ComfyUI 三段指令各带复制按钮，和生成页里「复制配置指令」「复制安装指令」两个按钮是同一份文本（都在 src/setupBriefs.ts，改完运行 `node scripts/build-docs-briefs.mjs` 更新文档）。
+线上地址 https://demozee.github.io/pbrmax-batch-texture/ （GitHub Pages，main 分支的 `docs/`）打开的是**前台界面**：只有页面，没有工作台服务，所以导入、生成、保存都做不了。连不上服务时它会在左栏给出提示，提供「复制安装指令」「复制配置指令」「复制安装 ComfyUI 的指令」三个按钮，把指令交给 AI 编程助手，让它在这台电脑上把工作台装好跑起来。前台界面由 `node scripts/build-site.mjs` 构建（`vite build --base ./`，产物写进 `docs/` 并提交，随推送发布；只能在公开分支的 checkout 里运行，脚本遇到私有分支的示例素材会拒绝），页面里的资源路径经 src/assets.ts 的 `assetUrl` 生成，不依赖站点在域名的根目录。使用文档在同一站点的 [docs/guide/](docs/guide/)（线上是 …/guide/）：快速开始、接入公司网关、界面导览、常见问题和测试清单都在那里，另有「交给 AI 助手」一节。这些指令和前台里的按钮是同一份文本（都在 src/setupBriefs.ts，改完运行 `node scripts/build-briefs.mjs` 更新 `docs/guide/briefs.js` 和 `src/comfyRequirements.ts`）。本 README 面向开发和接手的人。
 
 ## 运行
 

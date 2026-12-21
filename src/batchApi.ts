@@ -103,14 +103,24 @@ export interface ServiceStatus {
   comfy: ComfySetup | null;
 }
 
+// The front end can be opened on its own, with no workbench service behind it (the copy on GitHub Pages): such a
+// host answers 404 with a page rather than JSON. From then on there is nothing to ask the service for, and every
+// call says so instead of failing one by one. The real service answers its errors as JSON, so it never looks absent.
+let absent = false;
+const absentMessage = "这一步要由你电脑上运行的工作台服务来完成：先按左栏底部的提示把工作台跑起来";
+export const serviceAbsent = () => absent;
+
 async function call<T>(path: string, options?: RequestInit): Promise<T> {
+  if (absent) throw new Error(absentMessage);
   const response = await fetch(`/batch-api${path}`, options);
   const data = await response.json().catch(() => null);
+  if (response.status === 404 && data === null) { absent = true; throw new Error(absentMessage); }
   if (!response.ok || !data) throw new Error(data?.error || `本地服务暂不可用（HTTP ${response.status}）`);
   return data as T;
 }
 
 export const batchApi = {
+  absent: serviceAbsent,
   list: (signal?: AbortSignal) => call<BatchTask[]>("/tasks", { signal }),
   projects: (signal?: AbortSignal) => call<Project[]>("/projects", { signal }),
   status: (signal?: AbortSignal) => call<ServiceStatus>("/status", { signal }),

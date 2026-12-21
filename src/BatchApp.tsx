@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { assetUrl } from "./assets";
 import { createPortal } from "react-dom";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, Check, CircleAlert, CircleHelp, Copy, Ellipsis, Folders, Grid2X2,
@@ -14,7 +15,8 @@ import {
 } from "./promptForm";
 import type { FlatReason, PreviewShape } from "./components/MaterialViewport";
 import { Onboarding } from "./components/Onboarding";
-import { imagePrompt, setupPrompt } from "./setupBriefs";
+import { imagePrompt, setupPrompt, startBrief } from "./setupBriefs";
+import { comfyRequirements } from "./comfyRequirements";
 import "./batch.css";
 
 const MaterialViewport = lazy(() => import("./components/MaterialViewport"));
@@ -35,7 +37,7 @@ type Sample = {
   id: string; name: string; filename: string; source: string; color: string;
   maps?: Partial<Record<MapId, string>>;
 };
-const tiles = "/samples/tiles066";
+const tiles = assetUrl("/samples/tiles066");
 const samples: Sample[] = [
   {
     id: "tiles066", name: "六角陶砖", filename: "Tiles066_Color.jpg",
@@ -48,19 +50,19 @@ const samples: Sample[] = [
   },
   {
     id: "fabric030", name: "细纹织物", filename: "Fabric030_Color.jpg",
-    source: "https://ambientcg.com/a/Fabric030", color: "/samples/Fabric030_Color.jpg",
+    source: "https://ambientcg.com/a/Fabric030", color: assetUrl("/samples/Fabric030_Color.jpg"),
   },
   {
     id: "wood051", name: "深色木纹", filename: "Wood051_Color.jpg",
-    source: "https://ambientcg.com/a/Wood051", color: "/samples/Wood051_Color.jpg",
+    source: "https://ambientcg.com/a/Wood051", color: assetUrl("/samples/Wood051_Color.jpg"),
   },
   {
     id: "roofing012", name: "红陶屋瓦", filename: "RoofingTiles012A_Color.jpg",
-    source: "https://ambientcg.com/a/RoofingTiles012A", color: "/samples/RoofingTiles012A_Color.jpg",
+    source: "https://ambientcg.com/a/RoofingTiles012A", color: assetUrl("/samples/RoofingTiles012A_Color.jpg"),
   },
   {
     id: "metal064", name: "锈蚀金属", filename: "Metal064_Color.jpg",
-    source: "https://ambientcg.com/a/Metal064", color: "/samples/Metal064_Color.jpg",
+    source: "https://ambientcg.com/a/Metal064", color: assetUrl("/samples/Metal064_Color.jpg"),
   },
 ];
 
@@ -340,32 +342,39 @@ function CaseFloor() {
   return <canvas ref={canvas} className="case-floor" aria-hidden="true" />;
 }
 
-// What is still missing and a button that hands the fix to an AI coding agent. The brief is also in a details, so
-// it can be selected by hand where the clipboard is refused.
-function SetupNotice({ title, prompt, copyLabel, areaLabel, children }: {
-  title: string; prompt: string; copyLabel: string; areaLabel: string; children?: ReactNode;
-}) {
-  const [note, setNote] = useState("");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setNote("已复制。把这段话粘贴给你用的 AI 编程助手即可。");
-    } catch {
-      setNote("浏览器没有允许自动复制。请展开「查看指令内容」，全选后手动复制。");
-    }
-  }
+// What is still missing and the briefs that hand the fix to an AI coding agent. Each brief is also in a details,
+// so it can be selected by hand where the clipboard is refused.
+interface SetupBrief { label: string; areaLabel: string; prompt: string }
+function SetupNotice({ title, briefs, children }: { title: string; briefs: SetupBrief[]; children?: ReactNode }) {
   return (
     <div className="setup-notice" role="status">
       <CircleAlert size={15} />
       <div>
         <strong>{title}</strong>
         {children}
-        <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> {copyLabel}</button>
-        <details className="setup-details"><summary>查看指令内容</summary>
-          <textarea readOnly value={prompt} aria-label={areaLabel} onFocus={event => event.currentTarget.select()} />
-        </details>
-        {note && <p className="action-note">{note}</p>}
+        {briefs.map(brief => <SetupBriefButton key={brief.label} brief={brief} />)}
       </div>
+    </div>
+  );
+}
+
+function SetupBriefButton({ brief }: { brief: SetupBrief }) {
+  const [note, setNote] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(brief.prompt);
+      setNote("已复制。把这段话粘贴给你用的 AI 编程助手即可。");
+    } catch {
+      setNote("浏览器没有允许自动复制。请展开「查看指令内容」，全选后手动复制。");
+    }
+  }
+  return (
+    <div className="setup-brief">
+      <button type="button" className="batch-button" onClick={() => void copy()}><Copy size={14} /> {brief.label}</button>
+      <details className="setup-details"><summary>查看指令内容</summary>
+        <textarea readOnly value={brief.prompt} aria-label={brief.areaLabel} onFocus={event => event.currentTarget.select()} />
+      </details>
+      {note && <p className="action-note">{note}</p>}
     </div>
   );
 }
@@ -379,7 +388,7 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
     return <div className="setup-notice checking" role="status"><CircleAlert size={15} /><div><strong>{title}</strong></div></div>;
   }
   return (
-    <SetupNotice title={title} prompt={setupPrompt(comfy)} copyLabel="复制安装指令" areaLabel="安装指令">
+    <SetupNotice title={title} briefs={[{ label: "复制安装指令", areaLabel: "安装指令", prompt: setupPrompt(comfy) }]}>
       <p>{comfy.state === "unreachable"
         ? `整套 PBR 由 ComfyUI 上的 Tatami 生成贴图通道，${comfy.url} 现在没有响应。请先按下面的指令完成安装。`
         : `${comfy.message}。补齐后即可生成整套 PBR。`}</p>
@@ -390,9 +399,28 @@ function ComfyNotice({ comfy }: { comfy: ComfySetup }) {
 // The image API is not configured, so 生成 PBR 贴图 stays disabled until .env says where to send the edits.
 function ImageSetupNotice({ setup, message }: { setup: ImageSetup | null | undefined; message: string }) {
   return (
-    <SetupNotice title="图像接口还没有配置好" prompt={imagePrompt(setup, message)} copyLabel="复制配置指令" areaLabel="配置指令">
+    <SetupNotice title="图像接口还没有配置好" briefs={[{ label: "复制配置指令", areaLabel: "配置指令", prompt: imagePrompt(setup, message) }]}>
       <p>{`${message}。可以自己按 README 填写工作台目录里的 .env，也可以把指令交给 AI 编程助手。` +
         "它只负责配置接口，和 ComfyUI 的安装指令是两份不同的指令。"}</p>
+    </SetupNotice>
+  );
+}
+
+// The page was opened as the front end alone (the copy on GitHub Pages): no workbench service answers, so nothing
+// can be imported or generated here. What is missing is on the visitor's own machine; the briefs tell an agent how
+// to set it up, and once it runs, the local page goes on guiding from there.
+function OfflineNotice() {
+  const comfy: ComfySetup = {
+    url: "http://127.0.0.1:8188", state: "unreachable", message: null, missingNodes: [], missingModels: [], ...comfyRequirements,
+  };
+  return (
+    <SetupNotice title="还没有连上工作台服务" briefs={[
+      { label: "复制安装指令", areaLabel: "安装指令", prompt: startBrief() },
+      { label: "复制配置指令", areaLabel: "配置指令", prompt: imagePrompt(undefined, "工作台还没有在你的电脑上运行，读不到配置；先把工作台跑起来") },
+      { label: "复制安装 ComfyUI 的指令", areaLabel: "ComfyUI 安装指令", prompt: setupPrompt(comfy) },
+    ]}>
+      <p>{"现在打开的是前台界面，导入、生成和保存要由你电脑上运行的工作台服务完成，它还没有运行。" +
+        "把指令复制给你用的 AI 编程助手，让它在你的电脑上把工作台跑起来。"}</p>
     </SetupNotice>
   );
 }
@@ -589,6 +617,8 @@ export default function BatchApp() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [status, setStatus] = useState<ServiceStatus>();
   const [serverError, setServerError] = useState("");
+  // The page was opened without a workbench service behind it (the front end alone on GitHub Pages).
+  const [offline, setOffline] = useState(false);
   const [page, setPage] = useState<Page>("home");
   // Cards picked on 项目 for one download together; a card is picked by its circle or by a click with Ctrl or ⌘ held.
   const [pickedIds, setPickedIds] = useState<string[]>([]);
@@ -772,7 +802,11 @@ export default function BatchApp() {
         setStatus(state);
         setServerError("");
       } catch (error) {
-        if (!controller.signal.aborted) setServerError(errorText(error));
+        if (!controller.signal.aborted) {
+          setServerError(errorText(error));
+          // Nothing answers on this host, so asking again every second would only fetch error pages.
+          if (batchApi.absent()) { setOffline(true); return; }
+        }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 1500);
     }
@@ -1337,6 +1371,15 @@ export default function BatchApp() {
         )}
       </header>
 
+      {/* On Home and 项目 the notice sits in the 生成 page's footer; a line here says why, and leads there. */}
+      {offline && view !== "create" && (
+        <div className="offline-banner" role="status">
+          <CircleAlert size={15} />
+          <span>现在打开的是前台界面，还没有连上你电脑上的工作台服务。</span>
+          <button type="button" className="batch-button" onClick={() => setPage("create")}>怎么把它跑起来 <ArrowRight size={14} /></button>
+        </div>
+      )}
+
       <input hidden ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/webp,.zip,application/zip"
         onChange={event => { void importFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
       <input hidden ref={replaceInput} type="file" accept="image/png,image/jpeg,image/webp"
@@ -1461,7 +1504,7 @@ export default function BatchApp() {
 
           <div className="inspector-footer" data-tour="generate">
             {status?.mode === "demo" && <p className="action-note">演示模式：结果由本地模拟生成</p>}
-            {serverError && <div className="batch-alert" role="alert">{serverError}</div>}
+            {offline ? <OfflineNotice /> : serverError && <div className="batch-alert" role="alert">{serverError}</div>}
             {status?.imageConfigError && <ImageSetupNotice setup={status.imageSetup} message={status.imageConfigError} />}
             {status?.dataError && <div className="batch-alert" role="alert">{status.dataError}</div>}
             {errors.length > 0 && <ul role="alert" className="batch-alert error-list">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}

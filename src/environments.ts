@@ -1,3 +1,4 @@
+import { assetUrl } from "./assets";
 // The light the 3D model is looked at in. The studio is the room three.js builds for reflections. The others are
 // skies: each is one picture of all there is to see from a spot outdoors (an HDRI), which lights the model and can
 // stand behind it. The pictures come from Poly Haven and are CC0; each is 1024×512, with a small tonemapped
@@ -39,19 +40,19 @@ export const environments: Environment[] = [
   },
   {
     id: "sunny", label: "晴天 · 室外", note: "正午的直射光和蓝天",
-    file: "/hdri/kloofendal_43d_clear_1k.hdr", preview: "/hdri/kloofendal_43d_clear-thumb.jpg", sun: true,
+    file: assetUrl("/hdri/kloofendal_43d_clear_1k.hdr"), preview: assetUrl("/hdri/kloofendal_43d_clear-thumb.jpg"), sun: true,
     light: 1, exposure: 1, backdrop: 1, blur: 0.08,
     key: 1.4, rim: 0.1, fill: 0, bounce: 0.1, inkDark: true,
   },
   {
     id: "overcast", label: "阴天 · 室外", note: "柔和的漫射光，看颜色最准",
-    file: "/hdri/kloofendal_overcast_1k.hdr", preview: "/hdri/kloofendal_overcast-thumb.jpg",
+    file: assetUrl("/hdri/kloofendal_overcast_1k.hdr"), preview: assetUrl("/hdri/kloofendal_overcast-thumb.jpg"),
     light: 1, exposure: 1, backdrop: 1, blur: 0.08,
     key: 0.45, rim: 0, fill: 0.1, bounce: 0.2, inkDark: true,
   },
   {
     id: "night", label: "夜晚 · 室外", note: "星空和淡淡的月光",
-    file: "/hdri/moonless_golf_1k.hdr", preview: "/hdri/moonless_golf-thumb.jpg", sun: true,
+    file: assetUrl("/hdri/moonless_golf_1k.hdr"), preview: assetUrl("/hdri/moonless_golf-thumb.jpg"), sun: true,
     // The night is dark: the exposure goes up to keep the model readable, and the key light stands in for a moon.
     light: 1, exposure: 1.8, backdrop: 1, blur: 0.08,
     key: 1.2, keyColor: "#d6e4ff", rim: 0, fill: 0, bounce: 0.3, inkDark: false,
