@@ -2,6 +2,8 @@
 
 基于前端交接包的本地工作台。原有账户、管理面板和照片重建界面源码保留在项目中，当前入口直接打开批量贴图工作台。原交接说明见 [HANDOFF.md](HANDOFF.md)。
 
+面向使用者的文档在 [docs/](docs/) 目录，是一个零依赖的单页：直接打开 `docs/index.html`，或部署后访问 https://demozee.github.io/pbrmax-batch-texture/ （GitHub Pages，main 分支的 /docs）。快速开始、接入公司网关、界面导览、常见问题和测试清单都在那里；本 README 面向开发和接手的人。
+
 ## 运行
 
 需要 Node.js 22.9+ 和 pnpm 11。

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="PBRMAX 批量贴图工作台的使用文档：把一张贴图和一句话指令，变成整套 PBR 材质。">
+<title>PBRMAX 批量贴图 · 使用文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c0c0c0'/%3E%3Cpath d='M9 9h14v14H9z' fill='none' stroke='%23070707' stroke-width='2.6'/%3E%3Cpath d='M16 9v14M9 16h14' stroke='%23070707' stroke-width='2.6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#content">跳到正文</a>
+
+<button class="side-open" id="side-open" type="button" aria-label="打开目录">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+</button>
+<div class="scrim" id="scrim" hidden></div>
+
+<div class="shell">
+  <aside class="side" id="side" aria-label="文档目录">
+    <div class="side-brand">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="20" height="20"><rect width="32" height="32" rx="7" fill="#c0c0c0"/><path d="M9 9h14v14H9z" fill="none" stroke="#070707" stroke-width="2.6"/><path d="M16 9v14M9 16h14" stroke="#070707" stroke-width="2.6"/></svg></span>
+      <div><b>PBRMAX</b><span>批量贴图 · 使用文档</span></div>
+    </div>
+    <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" spellcheck="false">
+    <nav class="toc" id="toc">
+      <a href="#quickstart">快速开始<small>演示模式，约 5 分钟</small></a>
+      <a href="#live">接入真实模式<small>图像接口 + ComfyUI</small></a>
+      <a href="#tour">界面导览</a>
+      <a href="#guide">功能指南</a>
+      <div class="toc-sub">
+        <a href="#g-instruction">写指令与变量</a>
+        <a href="#g-modes">三种输出方式</a>
+        <a href="#g-inspect">查看与检查</a>
+        <a href="#g-light">换一种光看</a>
+        <a href="#g-versions">版本：接着改</a>
+        <a href="#g-projects">项目页与批量下载</a>
+      </div>
+      <a href="#faq">常见问题</a>
+      <a href="#checklist">测试清单</a>
+    </nav>
+    <div class="side-foot">
+      <a href="https://github.com/demozee/pbrmax-batch-texture" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+      <a href="http://127.0.0.1:4174" target="_blank" rel="noopener">打开工作台 ↗</a>
+    </div>
+  </aside>
+
+  <main class="content" id="content">
+
+    <header class="hero">
+      <p class="hero-kicker">PBRMAX 批量贴图工作台</p>
+      <h1>把一张贴图和一句话指令，<br>变成整套 PBR 材质。</h1>
+      <p class="hero-sub">在本地浏览器里运行。导入材质贴图，用中文写要改成什么，得到改图结果和底色、法线、高度、粗糙度、环境遮蔽五个通道，打成一个 ZIP 带走。</p>
+      <p class="hero-actions">
+        <a class="pill" href="#quickstart">快速开始 →</a>
+        <a class="pill ghost" href="#live">接入真实模式 →</a>
+      </p>
+      <ul class="hero-points">
+        <li><b>一句话改材质</b><span>写「改成湿润的黑土地」就行。颜色、光洁度、磨损、污渍做成可选变量，不用学提示词。</span></li>
+        <li><b>一次出全套</b><span>图像模型负责改图，Comfy Tatami 生成五个通道；3D 材质球即时预览、随手查接缝。</span></li>
+        <li><b>数据不出本机</b><span>工作台只监听 127.0.0.1，密钥只写在本机 .env，贴图和结果都留在本地。</span></li>
+      </ul>
+    </header>
+
+    <section id="quickstart">
+      <h2>快速开始</h2>
+      <p class="lead">先用<b>演示模式</b>把流程走一遍，不需要密钥、显卡和任何账号。演示模式用本地模拟代替真实模型，只为熟悉界面。</p>
+
+      <ol class="steps">
+        <li id="qs-install">
+          <h3>安装</h3>
+          <p>需要 Node.js 22.9+ 和 pnpm 11。克隆仓库后安装依赖：</p>
+          <pre><code>git clone https://github.com/demozee/pbrmax-batch-texture.git
+cd pbrmax-batch-texture
+pnpm install</code></pre>
+        </li>
+        <li id="qs-start">
+          <h3>启动</h3>
+          <pre><code>pnpm run dev:demo</code></pre>
+          <p>打开 <a href="http://127.0.0.1:4174">http://127.0.0.1:4174</a>，进入 Home。这里是一条现成的修改案例：同一张贴图分几步改下去。</p>
+          <figure class="fig">
+            <img src="img/01-home.png" alt="Home 页的修改案例" width="1280" height="720">
+            <figcaption>Home：点任意一步，带着它的贴图和指令直接进入生成页</figcaption>
+            <ul class="legend">
+              <li><i>①</i>案例贴图：点一步即进入生成页，贴图和指令已带好</li>
+              <li><i>②</i>步骤指令：这一步要改成什么样</li>
+            </ul>
+          </figure>
+        </li>
+        <li id="qs-import">
+          <h3>导入一张贴图</h3>
+          <p>在生成页点左栏「输入贴图」选文件，或把图片 / 素材包 ZIP 拖进来；也可以点「示例材质」，从内置 CC0 示例库挑一张。</p>
+          <figure class="fig">
+            <img src="img/03-samples.png" alt="示例材质库" width="872" height="668" loading="lazy">
+            <figcaption>示例材质库：内置 CC0 素材，可单张预览、一次全导入</figcaption>
+            <ul class="legend">
+              <li><i>①</i>示例卡片：点一张预览</li>
+              <li><i>②</i>「导入 CC0 示例」：全部导入</li>
+              <li><i>③</i>「返回预览」：回到画布</li>
+            </ul>
+          </figure>
+        </li>
+        <li id="qs-prompt">
+          <h3>写一句话</h3>
+          <p>在「修改指令」里写这张贴图要改成什么。案例项目已带好指令；自己导入的项目在这里写，例如「改成湿润的黑土地，加几处小水洼」。</p>
+        </li>
+        <li id="qs-generate">
+          <h3>点「生成 PBR 贴图」</h3>
+          <p>处理中左栏按钮显示进度，画布顶部有读数。演示模式本地模拟，几秒完成。</p>
+          <figure class="fig">
+            <img src="img/06-processing.png" alt="处理中的界面" width="1280" height="720" loading="lazy">
+            <figcaption>处理中：按钮显示进度，画布读数同步</figcaption>
+            <ul class="legend">
+              <li><i>①</i>画布读数处显示进度</li>
+              <li><i>②</i>生成按钮变为处理中状态</li>
+            </ul>
+          </figure>
+        </li>
+        <li id="qs-done">
+          <h3>看效果、下载</h3>
+          <p>材质球可拖动旋转、滚轮缩放；完成后左栏底部变成「下载项目 ZIP」，五个通道也能单独下载。</p>
+          <figure class="fig">
+            <img src="img/07-done.png" alt="生成完成后的界面" width="1280" height="720" loading="lazy">
+            <figcaption>生成完成后：改图结果 + 五个通道，随时下载</figcaption>
+            <ul class="legend">
+              <li><i>①</i>「生成完成」提示</li>
+              <li><i>②</i>视图切换：3D / 单张 / 2×2 平铺</li>
+              <li><i>③</i>版本面板开关</li>
+              <li><i>④</i>版本面板</li>
+              <li><i>⑤</i>来源行</li>
+              <li><i>⑥</i>通道缩略图：点哪张看哪张</li>
+              <li><i>⑦</i>「下载项目 ZIP」</li>
+              <li><i>⑧</i>底部工具条的下载入口</li>
+            </ul>
+          </figure>
+        </li>
+      </ol>
+      <p class="note">演示模式的改图结果是本地模拟（整体颜色偏移），不代表真实效果。要看真实生成，接着看下一节。</p>
+    </section>
+
+    <section id="live">
+      <h2>接入真实模式</h2>
+      <p class="lead">真实模式需要两样东西：<b>一个能改图的图像接口</b>（公司网关、Google 官方或 Magpie），和<b>一台装了 ComfyUI 的机器</b>（生成贴图通道）。没配好时工作台照常启动，缺什么页面上会直接告诉你。</p>
+
+      <h3 id="live-api">图像接口（必须）</h3>
+      <p>公司网关提供 Gemini 的 <code>/v1beta/models/&#123;模型&#125;:generateContent</code> 时，把 <code>.env.example</code> 复制为 <code>.env</code>，这样填：</p>
+      <pre class="dotenv"><code>PBR_MODE=live
+PBR_IMAGE_PROVIDER=gemini
+GEMINI_BASE_URL=https://your-gateway.example   # 网关根地址，不带 /v1beta
+GEMINI_API_PROTOCOL=generate-content            # 网关用 Bearer 令牌鉴权时必填
+GEMINI_MODEL=gemini-nano-banana-3
+GEMINI_API_KEY=&lt;公司发给你的密钥&gt;</code></pre>
+      <ul class="tight">
+        <li>直连 Google 官方：去掉 <code>GEMINI_BASE_URL</code> 和 <code>GEMINI_API_PROTOCOL</code> 两行，密钥用 Google AI Studio 的。</li>
+        <li>公司用 Magpie 管理供应商：<code>PBR_IMAGE_PROVIDER=magpie</code>，填 <code>MAGPIE_URL</code>、<code>MAGPIE_MODEL</code>（完整列表 <code>GET &#123;MAGPIE_URL&#125;/v1/models?kind=image</code>）；Magpie 不在本机时另需 <code>MAGPIE_API_KEY</code>。</li>
+        <li><code>.env</code> 只在启动时读取，改完要重启工作台。</li>
+      </ul>
+      <p class="callout amber">没配好时，生成页左栏底部会说明缺什么。点<b>「复制配置指令」</b>，把生成的说明粘贴给你用的 AI 编程助手，它会替你把 <code>.env</code> 填好——密钥默认留空由你自己填，这段指令里不含密钥。</p>
+      <figure class="fig">
+        <img src="img/14-setup-notices.png" alt="左栏的两个配置提示" width="304" height="676" loading="lazy">
+        <figcaption>没配好时的两个提示：左边按钮管 .env，上面按钮管安装</figcaption>
+        <ul class="legend">
+          <li><i>①</i>ComfyUI 的提示，按钮是「复制安装指令」</li>
+          <li><i>②</i>图像接口的提示，出现在左栏底部</li>
+          <li><i>③</i>「复制配置指令」：交给 AI 编程助手去填 .env</li>
+          <li><i>④</i>「查看指令内容」：展开指令全文</li>
+        </ul>
+      </figure>
+
+      <h3 id="live-comfy">ComfyUI + Tatami（生成五个通道）</h3>
+      <p>贴图通道由 ComfyUI 上的 Comfy Tatami 生成。在带 NVIDIA 显卡的机器上运行 <code>python scripts/install_comfy_tatami.py</code>：自动安装 ComfyUI、下载约 30 GB 权重（huggingface、hf-mirror、魔搭三条线路自动探测）、逐个核对。装完按屏幕提示启动，再用 <code>python scripts/install_comfy_tatami.py --check</code> 验证。<code>.env</code> 里的 <code>COMFY_URL</code> 指向它，本机默认 <code>http://127.0.0.1:8188</code>；也可以装在局域网另一台机器上。</p>
+      <p class="callout">这两份指令是两回事：<b>「复制配置指令」管填写 .env</b>，<b>「复制安装指令」管安装 ComfyUI</b>，互不替代，可以分别交给同一个或不同的 AI 助手。</p>
+      <p class="note">密钥只写在本机 <code>.env</code>（已在 .gitignore 里），由本地 Node 服务读取，页面拿不到它。<code>.env</code> 和 <code>data/</code>（贴图与结果）不要随代码发给别人。</p>
+    </section>
+
+    <section id="tour">
+      <h2>界面导览</h2>
+      <p class="lead">生成页是待得最久的地方。第一次进入时有四步新手引导，走完不再出现；左栏导航最下面的「?」可以再看一遍。</p>
+      <figure class="fig">
+        <img src="img/02-create-empty.png" alt="生成页各区域" width="1280" height="720" loading="lazy">
+        <figcaption>生成页：还没有项目时的样子</figcaption>
+        <ul class="legend">
+          <li><i>①</i>输入贴图：点这里选文件，或把图片 / ZIP 拖进来</li>
+          <li><i>②</i>示例材质：打开内置 CC0 示例库</li>
+          <li><i>③</i>修改指令：写要改成什么，必填</li>
+          <li><i>④</i>可选变量：颜色、光洁度、磨损、排布尺度、风格、污渍附着</li>
+          <li><i>⑤</i>生成按钮：导入并写好指令后可点</li>
+          <li><i>⑥</i>画布：拖动旋转，滚轮缩放</li>
+          <li><i>⑦</i>视图切换：3D 材质 / 单张 / 2×2 平铺；最右是版本面板开关</li>
+          <li><i>⑧</i>通道缩略图：生成后出现改图结果和五个通道</li>
+        </ul>
+      </figure>
+    </section>
+
+    <section id="guide">
+      <h2>功能指南</h2>
+
+      <h3 id="g-instruction">写指令与变量</h3>
+      <div class="split">
+        <figure class="fig">
+          <img src="img/04-instruction.png" alt="左栏的指令输入区" width="320" height="676" loading="lazy">
+          <figcaption>「修改指令」主输入框和可选变量</figcaption>
+          <ul class="legend">
+            <li><i>①</i>主输入框：写一句中文</li>
+            <li><i>②</i>颜色</li>
+            <li><i>③</i>光洁度：哑光 / 缎面 / 高度光亮 / 湿润</li>
+            <li><i>④</i>磨损：保持 / 翻新 / 做旧</li>
+            <li><i>⑤</i>污渍附着：灰尘、泥点、油污、水渍、青苔、霉斑，可多选</li>
+            <li><i>⑥</i>拼出的整句实时显示</li>
+            <li><i>⑦</i>生成按钮</li>
+          </ul>
+        </figure>
+        <div class="split-text">
+          <p>主输入框写一句中文即可。只写名称时自动按「把这张贴图的材质改成…」发送；带动词的句子原样发送。拼好的整句显示在下方的「发送的指令」里。</p>
+          <p>变量按固定说法接在后面：颜色（填空）、风格（手绘 / 卡通）、排布尺度（保持不变或自定义）。项目开始后指令锁定，显示当时发送的整句。</p>
+        </div>
+      </div>
+
+      <h3 id="g-modes">三种输出方式</h3>
+      <div class="split">
+        <figure class="fig">
+          <img src="img/05-modes.png" alt="输出方式选择区" width="320" height="236" loading="lazy">
+          <figcaption>输出方式</figcaption>
+          <ul class="legend">
+            <li><i>①</i>三个按钮</li>
+            <li><i>②</i>每种方式的说明</li>
+            <li><i>③</i>生成按钮</li>
+          </ul>
+        </figure>
+        <div class="split-text">
+          <ul class="cards">
+            <li><b>整套 PBR</b><span>默认。底色改完之后，五个通道全部由 Tatami 重新生成。</span></li>
+            <li><b>沿用原贴图</b><span>只换成改过的底色，其余通道用素材包自带的。适合只改颜色。</span></li>
+            <li><b>混合 PBR</b><span>底色和粗糙度重新生成，其余沿用。适合变湿、清洁这类结构不变的修改。</span></li>
+          </ul>
+          <p>后两种只在导入带完整贴图的 ZIP 后出现；画面结构变了的修改会被拒绝，并可直接「改用整套 PBR 重试」。</p>
+        </div>
+      </div>
+
+      <h3 id="g-inspect">查看与检查</h3>
+      <figure class="fig">
+        <div class="pair">
+          <img src="img/10-tiled.png" alt="2×2 平铺视图" width="884" height="668" loading="lazy">
+          <img src="img/11-single-normal.png" alt="单张法线视图" width="884" height="668" loading="lazy">
+        </div>
+        <figcaption>左：2×2 平铺查接缝；右：单张看法线通道</figcaption>
+      </figure>
+      <p>材质球拖动旋转、滚轮缩放，「重复」把贴图在模型上重复几遍看接缝。「单张」显示平面图，「2×2 平铺」四份并排。底部工具条的每个通道都能<b>单独下载</b>，也能<b>上传替换</b>（缩略图会标「已替换」，点标记恢复生成的那张）。</p>
+
+      <h3 id="g-light">换一种光看</h3>
+      <figure class="fig">
+        <div class="pair">
+          <img src="img/09-light-menu.png" alt="光照菜单" width="432" height="312" loading="lazy">
+          <img src="img/09-light-sunny.png" alt="晴天光照" width="884" height="668" loading="lazy">
+        </div>
+        <figcaption>左：光照菜单；右：晴天 + 环境背景</figcaption>
+        <ul class="legend">
+          <li><i>①</i>工具条右端的 ☼ 按钮</li>
+          <li><i>②</i>摄影棚 / 晴天 / 阴天 / 夜晚，可开关环境背景</li>
+        </ul>
+      </figure>
+      <p>换光看的是同一张贴图在不同环境里的表现：晴天、夜晚带单一光源，影子方向和画面里的光源一致；背景可以只留光照不显背景。</p>
+
+      <h3 id="g-versions">版本：接着改</h3>
+      <figure class="fig">
+        <img src="img/12-versions.png" alt="版本面板" width="1200" height="380" loading="lazy">
+        <figcaption>版本面板：每次生成都是一版，可从改图结果或原始贴图继续</figcaption>
+        <ul class="legend">
+          <li><i>①</i>版本面板开关</li>
+          <li><i>②</i>面板：最新在上，最下面是原图</li>
+          <li><i>③</i>「接着改」</li>
+          <li><i>④</i>起点：第几版的哪个文件</li>
+        </ul>
+      </figure>
+      <p>鼠标停在一版上点「接着改」，或把缩略图拖回「输入贴图」，就以它为起点新建一版。旧的一版不动，随时切回对比。</p>
+
+      <h3 id="g-projects">项目页与批量下载</h3>
+      <figure class="fig">
+        <img src="img/13-projects.png" alt="项目页" width="1280" height="585" loading="lazy">
+        <figcaption>项目页：按导入时间排列，可重命名、删除、勾选批量下载</figcaption>
+        <ul class="legend">
+          <li><i>①</i>标题：写着有多少个项目</li>
+          <li><i>②</i>勾选圈</li>
+          <li><i>③</i>状态标记：跑完带对勾</li>
+          <li><i>④</i>顶栏：已选 N 个、全选、下载 ZIP</li>
+          <li><i>⑤</i>工具条</li>
+          <li><i>⑥</i>「下载 ZIP」</li>
+        </ul>
+      </figure>
+      <p>每次导入都是一个项目。跑完的项目带对勾；删除进回收站可找回。ZIP 里每张贴图一个以材质命名的文件夹，附 <code>material.json</code>。</p>
+    </section>
+
+    <section id="faq">
+      <h2>常见问题</h2>
+      <div class="faq">
+        <details><summary>结果只是颜色整体转了一下</summary><p>当前是演示模式，结果是本地模拟。要看真实效果，按「接入真实模式」配置图像接口。</p></details>
+        <details><summary>「生成 PBR 贴图」是灰的，点不了</summary><p>还没有导入贴图，或者修改指令是空的。真实模式下图像接口没配好时也会这样，左栏底部会同时出现提示。</p></details>
+        <details><summary>左栏底部出现「图像接口还没有配置好」</summary><p><code>.env</code> 里缺密钥、网关地址或模型名。按「接入真实模式」填好并重启工作台；也可以点「复制配置指令」，把说明粘贴给你用的 AI 编程助手。</p></details>
+        <details><summary>输出方式下面出现 ComfyUI 的提示</summary><p>真实模式下 ComfyUI 没有连上，或者缺少节点、权重。按提示启动 ComfyUI，或者点「复制安装指令」交给 AI 编程助手去装。</p></details>
+        <details><summary>找不到「沿用原贴图」和「混合 PBR」</summary><p>这两种方式只在导入带完整贴图的 ZIP 之后出现。</p></details>
+        <details><summary>沿用原贴图或混合 PBR 失败，提示改用整套 PBR</summary><p>这次修改改变了画面结构，原贴图不再适用。点左栏的「改用整套 PBR 重试」，不必重新导入。</p></details>
+        <details><summary>页面打不开，或者显示 Forbidden</summary><p>只能用 http://127.0.0.1:4174 或 http://localhost:4174 打开。</p></details>
+        <details><summary>想从某一版的结果接着改</summary><p>打开版本面板，鼠标停在这一版上点「接着改」，或者把它的缩略图拖到「输入贴图」。</p></details>
+        <details><summary>刷新以后指令还在吗</summary><p>在。指令随项目自动保存；已经开始的项目，输入框锁定并显示当时发送的整句。</p></details>
+        <details><summary>换一台电脑要带什么</summary><p>仓库里只有代码。<code>.env</code>（网关地址和密钥）和 <code>data/</code>（贴图与结果）不进仓库，每台电脑单独配置——步骤见仓库 README 的「换一台电脑运行」。</p></details>
+      </div>
+    </section>
+
+    <section id="checklist">
+      <h2>测试清单</h2>
+      <p class="lead">建议按顺序过一遍，勾选保存在这台浏览器里。发现问题按编号（T01–T16）反馈，写明操作、预期和实际看到的结果。</p>
+      <div class="checklist" id="checklist-box">
+        <label><input type="checkbox" data-t="T01"><i>T01</i><span>演示模式启动并打开页面 →<small>进入 Home，案例正常显示</small></span></label>
+        <label><input type="checkbox" data-t="T02"><i>T02</i><span>点 Home 的一个案例 →<small>直接进入生成页，左栏带贴图和指令</small></span></label>
+        <label><input type="checkbox" data-t="T03"><i>T03</i><span>从示例库导入一张 →<small>新建项目，画布显示这张贴图</small></span></label>
+        <label><input type="checkbox" data-t="T04"><i>T04</i><span>写指令并选几个变量 →<small>「发送的指令」实时更新、措辞一致</small></span></label>
+        <label><input type="checkbox" data-t="T05"><i>T05</i><span>点「生成 PBR 贴图」 →<small>处理中显示进度，完成后出现「生成完成」</small></span></label>
+        <label><input type="checkbox" data-t="T06"><i>T06</i><span>逐个点通道缩略图 →<small>模型上换成对应的通道</small></span></label>
+        <label><input type="checkbox" data-t="T07"><i>T07</i><span>切换 2×2 平铺和单张 →<small>平铺四份可查接缝，单张是平面图</small></span></label>
+        <label><input type="checkbox" data-t="T08"><i>T08</i><span>切换光照并勾选显示背景 →<small>光照和背景随之变化</small></span></label>
+        <label><input type="checkbox" data-t="T09"><i>T09</i><span>在缩略图小面板里下载一张 →<small>得到一个单独的贴图文件</small></span></label>
+        <label><input type="checkbox" data-t="T10"><i>T10</i><span>版本面板点「接着改」再生成 →<small>出现第 2 版，面板列出两版</small></span></label>
+        <label><input type="checkbox" data-t="T11"><i>T11</i><span>项目页勾选两个项目下载 →<small>得到一个含两个项目的 ZIP</small></span></label>
+        <label><input type="checkbox" data-t="T12"><i>T12</i><span>重命名一个项目，再删除一个 →<small>名称更新；确认后从列表消失</small></span></label>
+        <label><input type="checkbox" data-t="T13"><i>T13</i><span>刷新页面 →<small>项目、指令和版本都还在</small></span></label>
+        <label><input type="checkbox" data-t="T14"><i>T14</i><span>新手引导 →<small>首次出现四步，看完不再出现，「?」可重放</small></span></label>
+        <label><input type="checkbox" data-t="T15"><i>T15</i><span>真实模式：用自己的贴图生成一次 →<small>得到真实的改图结果和通道，没有配置提示</small></span></label>
+        <label><input type="checkbox" data-t="T16"><i>T16</i><span>真实模式：先不填密钥打开生成页 →<small>左栏底部提示缺什么；「复制配置指令」内容不含密钥</small></span></label>
+      </div>
+      <p class="checklist-foot">已勾 <b id="check-count">0</b> / 16 <button type="button" class="link" id="check-reset">重置勾选</button></p>
+    </section>
+
+    <footer class="foot">
+      <p>PBRMAX 批量贴图 · 适用版本：公开版 main 分支 · 更新：2026-12-21</p>
+      <p>截图取自演示模式，真实模式的界面和操作相同。 <a href="https://github.com/demozee/pbrmax-batch-texture" target="_blank" rel="noopener">GitHub 仓库 ↗</a></p>
+    </footer>
+  </main>
+</div>
+<script src="docs.js"></script>
+</body>
+</html>
