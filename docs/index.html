@@ -240,13 +240,27 @@ GEMINI_API_KEY=&lt;公司发给你的密钥&gt;</code></pre>
 
       <h3 id="g-inspect">查看与检查</h3>
       <figure class="fig">
+        <img src="img/08-popover.png" alt="底部工具条和缩略图上的小面板" width="872" height="192" loading="lazy">
+        <figcaption>底部工具条：鼠标停在缩略图上时浮出小面板</figcaption>
+        <ul class="legend">
+          <li><i>①</i>缩略图条：原始贴图、改图结果和五个通道，点哪张看哪张</li>
+          <li><i>②</i>小面板：「下载」得到这一个文件，「上传」传回修好的那张</li>
+          <li><i>③</i>模型：圆柱 / 球体 / 板材</li>
+          <li><i>④</i>重置视角</li>
+          <li><i>⑤</i>重复：贴图在模型上重复几次，用来看接缝</li>
+          <li><i>⑥</i>环境光照</li>
+          <li><i>⑦</i>下载 ZIP：当前这一张的结果</li>
+        </ul>
+      </figure>
+      <p>材质球拖动旋转、滚轮缩放。点任何一张缩略图，模型上就换成显示那一张：点「法线」看凹凸，点「粗糙度」看光泽分布。每个通道都能<b>单独下载</b>；在本地修好一张（比如擦掉高度图上的接缝）以后还能<b>上传替换</b>——预览和下载的 ZIP 都改用这一张，缩略图上标「已替换」，点这个标记恢复成生成的结果。</p>
+      <figure class="fig">
         <div class="pair">
           <img src="img/10-tiled.png" alt="2×2 平铺视图" width="884" height="668" loading="lazy">
           <img src="img/11-single-normal.png" alt="单张法线视图" width="884" height="668" loading="lazy">
         </div>
         <figcaption>左：2×2 平铺查接缝；右：单张看法线通道</figcaption>
       </figure>
-      <p>材质球拖动旋转、滚轮缩放，「重复」把贴图在模型上重复几遍看接缝。「单张」显示平面图，「2×2 平铺」四份并排。底部工具条的每个通道都能<b>单独下载</b>，也能<b>上传替换</b>（缩略图会标「已替换」，点标记恢复生成的那张）。</p>
+      <p>想检查贴图能不能连续平铺，把视图切到「2×2 平铺」：当前通道平铺四份，中间十字线的位置就是接缝。「单张」显示所选通道的平面图，可以滚轮放大细看。</p>
 
       <h3 id="g-light">换一种光看</h3>
       <figure class="fig">
