@@ -1,17 +1,24 @@
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { basename, resolve, join } from "node:path";
 import JSZip from "jszip";
 import sharp from "sharp";
+import { EntryTooLarge, openZip } from "./zipfile.mjs";
+import { maxPixels } from "./limits.mjs";
 import { createProviders } from "./providers.mjs";
 import { demoEdit, demoMaps } from "./demo.mjs";
 import { alignToSource } from "./align.mjs";
 import { exportNames, isoTime, mapName, product, projectToken, resolutionLabel, safeName, timeToken, uniqueName } from "./naming.mjs";
 
 const types = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
-const maxImageBytes = 20 * 1024 * 1024;
-const maxZipBytes = 100 * 1024 * 1024;
+const mb = 1024 * 1024;
+// An 8K map is 67 million pixels and, as a PNG, around 100 MB; a package of nine of them still fits in 1 GB.
+const maxImageBytes = 256 * mb;
+const maxZipBytes = 1024 * mb;
 const maxZipImages = 60;
+// What the refusal of a picture beyond 8K says.
+const tooManyPixels = "图片超过 8K（8192 × 8192）的像素上限";
 // Projects taken in one download. Their ids travel in the address, which servers cut off somewhere above this.
 const maxBatchProjects = 300;
 const mapIds = ["basecolor", "normal", "height", "roughness", "ao"];
@@ -45,19 +52,50 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
+// A size as the refusal that names it says it: 350 MB, 1.07 GB.
+function sizeText(bytes) {
+  if (bytes < 1024 * mb) return `${Math.max(1, Math.round(bytes / mb))} MB`;
+  return `${(bytes / (1024 * mb)).toFixed(bytes < 10 * 1024 * mb ? 2 : 1).replace(/\.?0+$/, "")} GB`;
+}
+
 async function readBody(req, limit) {
-  if (Number(req.headers["content-length"]) > limit) throw new HttpError(413, "文件大小超出上限");
+  const tooLarge = () => new HttpError(413, `文件大小超出上限（最大 ${sizeText(limit)}）`);
+  if (Number(req.headers["content-length"]) > limit) throw tooLarge();
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
     if (size > limit) {
       req.resume();
-      throw new HttpError(413, "文件大小超出上限");
+      throw tooLarge();
     }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
+}
+
+// A package goes to its file as it arrives: one of several hundred MB is not held in memory whole.
+async function storeBody(req, file, limit) {
+  const tooLarge = size => new HttpError(413, `ZIP 有 ${sizeText(size)}，超过 ${sizeText(limit)} 上限`);
+  const length = Number(req.headers["content-length"]);
+  if (length > limit) { req.resume(); throw tooLarge(length); }
+  const output = createWriteStream(file);
+  let size = 0;
+  try {
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      if ((size += chunk.length) > limit) throw tooLarge(size);
+      if (!output.write(chunk)) await once(output, "drain");
+    }
+    output.end();
+    await once(output, "finish");
+  } catch (error) {
+    output.destroy();
+    rmSync(file, { force: true });
+    // What is left of a package that was too large is let through unread, so that the refusal can be answered.
+    req.resume();
+    throw error;
+  }
+  return size;
 }
 
 function sourceUrl(value) {
@@ -85,7 +123,7 @@ function validFilename(name) {
 
 function archiveImage(entry) {
   if (entry.dir) return null;
-  const path = entry.unsafeOriginalName?.replaceAll("\\", "/") ?? entry.name;
+  const path = entry.name.replaceAll("\\", "/");
   const parts = path.split("/");
   if (parts.some(part => !part || part.startsWith(".") || part === "__MACOSX")
     || /^[a-z]:/i.test(parts[0]) || path.length > 600) return null;
@@ -103,30 +141,18 @@ function archiveImage(entry) {
     map: channel?.groups.aux ? sourceMapId(channel[0]) : null };
 }
 
-function readZipImage(entry, limit) {
-  return new Promise((resolve, reject) => {
-    const stream = entry.internalStream("nodebuffer");
-    const chunks = [];
-    let size = 0;
-    let exceeded = false;
-    stream.on("data", chunk => {
-      if (exceeded) return;
-      size += chunk.length;
-      if (size > limit) {
-        exceeded = true;
-        stream.pause();
-        reject(new HttpError(413, limit === maxImageBytes
-          ? "解压后单张贴图超过 20 MB" : "ZIP 中贴图解压后合计超过 100 MB"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    stream.on("end", () => {
-      if (!exceeded) resolve(Buffer.concat(chunks, size));
-    });
-    stream.on("error", () => reject(new HttpError(422, "ZIP 内的图片无法解压")));
-    stream.resume();
-  });
+// One image out of a package. `limit` is what the import may still take of it: an image beyond the limit is
+// named as the one too big on its own when that was what ran out, or as the one that used up the package's.
+async function readZipImage(entry, limit) {
+  try {
+    return await entry.read(limit);
+  } catch (error) {
+    if (error instanceof EntryTooLarge) {
+      throw new HttpError(413, limit === maxImageBytes
+        ? `解压后单张贴图超过 ${sizeText(maxImageBytes)} 上限` : `ZIP 中贴图解压后合计超过 ${sizeText(maxZipBytes)} 上限`);
+    }
+    throw new HttpError(422, "ZIP 内的图片无法解压");
+  }
 }
 
 // The instruction as the form held it: the main box and the variables chosen under it. It is kept with a project
@@ -151,6 +177,9 @@ export function createBatchApi(env = process.env) {
   const statePath = join(dataDir, "tasks.json");
   const providers = createProviders(env);
   mkdirSync(dataDir, { recursive: true });
+  // A package is written to the inbox while it is being imported; what a stopped server left there is of no use.
+  const inbox = join(dataDir, "inbox");
+  rmSync(inbox, { recursive: true, force: true });
   // tasks.json became an object when projects were added; an array is a file from before that. A file that cannot be
   // read is put beside the others under a name of its own instead of stopping every start: the textures and the
   // results stay where they are, the list begins empty, and the status says what happened.
@@ -235,13 +264,19 @@ export function createBatchApi(env = process.env) {
     return join(dataDir, task.id, file);
   }
 
+  // The header is read without sharp's own pixel limit, so that a picture beyond 8K is told so by name
+  // instead of passing for something that is not a picture at all.
+  async function pictureInfo(image) {
+    return await sharp(image, { limitInputPixels: false }).metadata().catch(() => null);
+  }
+
   async function importImage(image, fields) {
-    const info = await sharp(image, { limitInputPixels: 50_000_000 }).metadata().catch(() => null);
+    const info = await pictureInfo(image);
     if (!info || !Object.hasOwn(types, info.format) || (info.pages ?? 1) > 1) {
       throw new HttpError(415, "请选择有效的 PNG、JPG 或 WebP 静态图片");
     }
-    if (!info.width || !info.height || info.width * info.height > 50_000_000) {
-      throw new HttpError(413, "图片像素总数超出 5000 万上限");
+    if (!info.width || !info.height || info.width * info.height > maxPixels) {
+      throw new HttpError(413, tooManyPixels);
     }
     const task = {
       ...fields,
@@ -257,57 +292,63 @@ export function createBatchApi(env = process.env) {
     return publicTask(task);
   }
 
-  async function importZip(bytes, fields) {
-    const zip = await JSZip.loadAsync(bytes).catch(() => null);
-    if (!zip) throw new HttpError(415, "无法打开 ZIP，请检查压缩包是否损坏或加密");
-    const images = Object.values(zip.files).map(archiveImage).filter(Boolean);
-    const candidates = images.filter(image => !image.auxiliary);
-    if (!candidates.length) throw new HttpError(422, "ZIP 中没有可以导入的底色或普通图片");
-    if (candidates.length > maxZipImages) throw new HttpError(413, `每个 ZIP 最多可导入 ${maxZipImages} 张贴图`);
+  // `file` is the package on disk, in the inbox. It is read one image at a time, so that its size is not
+  // what the import costs in memory.
+  async function importZip(file, fields) {
+    const archive = await openZip(file).catch(() => null);
+    if (!archive) throw new HttpError(415, "无法打开 ZIP，请检查压缩包是否损坏或加密");
+    try {
+      const images = archive.entries.map(archiveImage).filter(Boolean);
+      const candidates = images.filter(image => !image.auxiliary);
+      if (!candidates.length) throw new HttpError(422, "ZIP 中没有可以导入的底色或普通图片");
+      if (candidates.length > maxZipImages) throw new HttpError(413, `每个 ZIP 最多可导入 ${maxZipImages} 张贴图`);
 
-    const imported = [];
-    const issues = [];
-    let left = maxZipBytes;
-    let kept = 0;
-    // The package's own maps stay with the base color they belong to, so 沿用原贴图 can put them back later.
-    const ownMaps = new Map();
-    for (const image of images) if (image.map) ownMaps.set(image.family, [...ownMaps.get(image.family) ?? [], image]);
-    for (const { entry, name, path, family } of candidates) {
-      if (left === 0) {
-        issues.push({ path, error: "ZIP 中贴图解压后合计超过 100 MB" });
-        continue;
-      }
-      try {
-        const image = await readZipImage(entry, Math.min(maxImageBytes, left));
-        left -= image.length;
-        const uploaded = await importImage(image, {
-          ...fields, name, sourceArchive: fields.name, archiveEntry: path,
-        });
-        const record = tasks.find(item => item.id === uploaded.id);
-        const sourceMaps = {};
-        for (const map of ownMaps.get(family) ?? []) {
-          if (sourceMaps[map.map] || left === 0) continue;
-          try {
-            const bytes = await readZipImage(map.entry, Math.min(maxImageBytes, left));
-            left -= bytes.length;
-            const file = `source-${map.map}.${map.name.split(".").at(-1).toLowerCase()}`;
-            writeFileSync(taskPath(record, file), bytes);
-            sourceMaps[map.map] = file;
-            kept++;
-          } catch (error) {
-            if (!(error instanceof HttpError)) throw error;
-            issues.push({ path: map.path, error: error.message });
-          }
+      const imported = [];
+      const issues = [];
+      let left = maxZipBytes;
+      let kept = 0;
+      // The package's own maps stay with the base color they belong to, so 沿用原贴图 can put them back later.
+      const ownMaps = new Map();
+      for (const image of images) if (image.map) ownMaps.set(image.family, [...ownMaps.get(image.family) ?? [], image]);
+      for (const { entry, name, path, family } of candidates) {
+        if (left === 0) {
+          issues.push({ path, error: `ZIP 中贴图解压后合计超过 ${sizeText(maxZipBytes)} 上限` });
+          continue;
         }
-        Object.assign(record, { sourceMaps });
-        save();
-        imported.push(publicTask(record));
-      } catch (error) {
-        if (!(error instanceof HttpError)) throw error;
-        issues.push({ path, error: error.message });
+        try {
+          const image = await readZipImage(entry, Math.min(maxImageBytes, left));
+          left -= image.length;
+          const uploaded = await importImage(image, {
+            ...fields, name, sourceArchive: fields.name, archiveEntry: path,
+          });
+          const record = tasks.find(item => item.id === uploaded.id);
+          const sourceMaps = {};
+          for (const map of ownMaps.get(family) ?? []) {
+            if (sourceMaps[map.map] || left === 0) continue;
+            try {
+              const bytes = await readZipImage(map.entry, Math.min(maxImageBytes, left));
+              left -= bytes.length;
+              const source = `source-${map.map}.${map.name.split(".").at(-1).toLowerCase()}`;
+              writeFileSync(taskPath(record, source), bytes);
+              sourceMaps[map.map] = source;
+              kept++;
+            } catch (error) {
+              if (!(error instanceof HttpError)) throw error;
+              issues.push({ path: map.path, error: error.message });
+            }
+          }
+          Object.assign(record, { sourceMaps });
+          save();
+          imported.push(publicTask(record));
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          issues.push({ path, error: error.message });
+        }
       }
+      return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
+    } finally {
+      await archive.close();
     }
-    return { tasks: imported, skipped: images.length - candidates.length, kept, issues };
   }
 
   // The versions of one material, in the order they were made. They are told apart by the id of the first one,
@@ -374,6 +415,30 @@ export function createBatchApi(env = process.env) {
     const format = name === "original" ? task.format : "png";
     return { file: taskPath(task, custom ? custom.file : `${name}.${format}`), format: custom ? "png" : format };
   }
+  // What the workbench shows of a file: the file itself up to 4K, and above that a 2K copy made once and kept
+  // beside it. A dozen 8K maps at full size would be more than a browser page can hold; a download always has
+  // the file itself.
+  const views = new Map();
+  async function viewFile(task, name) {
+    const { file, format } = imageFile(task, name);
+    const key = `${file}|${statSync(file).mtimeMs}`;
+    if (!views.has(key)) {
+      const making = (async () => {
+        const info = await pictureInfo(file);
+        if (!info || Math.max(info.width, info.height) <= 4096) return { file, format };
+        const alpha = Boolean(info.hasAlpha);
+        const copy = `${file}.view.${alpha ? "png" : "jpg"}`;
+        if (!existsSync(copy)) {
+          const picture = sharp(file, { limitInputPixels: maxPixels }).resize({ width: 2048, height: 2048, fit: "inside" });
+          writeFileSync(copy, await (alpha ? picture.png() : picture.jpeg({ quality: 90, chromaSubsampling: "4:4:4" })).toBuffer());
+        }
+        return { file: copy, format: alpha ? "png" : "jpeg" };
+      })();
+      views.set(key, making);
+      making.catch(() => views.delete(key));
+    }
+    return views.get(key);
+  }
   // The replacement carries its moment in the URL, so a browser that cached the generated file asks again.
   function imageUrl(task, name, custom = task.custom?.[name]) {
     return `/batch-api/tasks/${task.id}/image/${name}${custom ? `?v=${custom.at}` : ""}`;
@@ -381,19 +446,19 @@ export function createBatchApi(env = process.env) {
   // A replacement is stored as PNG whatever it arrived as, so the ZIP keeps its file names. A PNG is kept byte
   // for byte: converting it would cut a 16-bit height map down to 8 bits.
   async function replaceFile(res, task, name, image, filename) {
-    const info = await sharp(image, { limitInputPixels: 50_000_000 }).metadata().catch(() => null);
+    const info = await pictureInfo(image);
     if (!info || !Object.hasOwn(types, info.format) || (info.pages ?? 1) > 1) {
       throw new HttpError(415, "请选择有效的 PNG、JPG 或 WebP 静态图片");
     }
-    if (!info.width || !info.height || info.width * info.height > 50_000_000) {
-      throw new HttpError(413, "图片像素总数超出 5000 万上限");
+    if (!info.width || !info.height || info.width * info.height > maxPixels) {
+      throw new HttpError(413, tooManyPixels);
     }
     const file = `${name}.custom.png`;
     let png;
     try {
       png = info.format === "png" ? image : await sharp(image).png().toBuffer();
       // Read to the last pixel once, so a file that is cut short is refused here instead of shown broken.
-      await sharp(png, { limitInputPixels: 50_000_000 }).resize(1, 1).raw().toBuffer();
+      await sharp(png, { limitInputPixels: maxPixels }).resize(1, 1).raw().toBuffer();
     } catch {
       throw new HttpError(415, "这张图片读不出来，请重新导出后再上传");
     }
@@ -822,11 +887,17 @@ export function createBatchApi(env = process.env) {
         };
         if (pathname === "/batch-api/import-zip") {
           let result;
+          // The package is written to the inbox as it arrives and read from there; nothing of it stays after.
+          const upload = join(inbox, `${randomUUID()}.zip`);
+          mkdirSync(inbox, { recursive: true });
           try {
-            result = await importZip(await readBody(req, maxZipBytes), fields);
+            await storeBody(req, upload, maxZipBytes);
+            result = await importZip(upload, fields);
           } catch (error) {
             if (!requested) dropProject(project.id);
             throw error;
+          } finally {
+            rmSync(upload, { force: true });
           }
           if (!result.tasks.length) dropProject(project.id);
           return json(res, result.tasks.length ? 201 : 200, { ...result, projectId: project.id });
@@ -971,10 +1042,10 @@ export function createBatchApi(env = process.env) {
           : task.status !== "completed" || task.outputMode === "edit-only")) {
           throw new HttpError(404, "贴图还未生成");
         }
-        const { file, format } = imageFile(task, name);
-        if (!existsSync(file)) throw new HttpError(404, "文件不存在");
-        res.writeHead(200, { "Content-Type": types[format], "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" });
-        const stream = createReadStream(file);
+        if (!existsSync(imageFile(task, name).file)) throw new HttpError(404, "文件不存在");
+        const view = await viewFile(task, name);
+        res.writeHead(200, { "Content-Type": types[view.format], "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" });
+        const stream = createReadStream(view.file);
         stream.on("error", error => res.destroy(error));
         res.on("close", () => stream.destroy());
         return stream.pipe(res);

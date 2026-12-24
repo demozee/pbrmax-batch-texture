@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
+import { maxPixels } from "./limits.mjs";
 
 const template = JSON.parse(readFileSync(new URL("./workflows/tatami-api.json", import.meta.url)));
 const saveNodes = { basecolor: "69", normal: "91", height: "82", roughness: "66", ao: "79" };
@@ -230,7 +231,7 @@ export function createProviders(env) {
     },
 
     async edit(source, prompt) {
-      const input = await sharp(source, { limitInputPixels: 50_000_000 })
+      const input = await sharp(source, { limitInputPixels: maxPixels })
         .rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .removeAlpha().png().toBuffer();
       const instruction = [

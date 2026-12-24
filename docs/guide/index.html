@@ -348,6 +348,7 @@ GEMINI_API_KEY=&lt;公司发给你的密钥&gt;</code></pre>
         <details><summary>左栏底部出现「图像接口还没有配置好」</summary><p><code>.env</code> 里缺密钥、网关地址或模型名。按「接入真实模式」填好并重启工作台；也可以点「复制配置指令」，把说明粘贴给你用的 AI 编程助手。</p></details>
         <details><summary>输出方式下面出现 ComfyUI 的提示</summary><p>真实模式下 ComfyUI 没有连上，或者缺少节点、权重。按提示启动 ComfyUI，或者点「复制安装指令」交给 AI 编程助手去装。</p></details>
         <details><summary>找不到「沿用原贴图」和「混合 PBR」</summary><p>这两种方式只在导入带完整贴图的 ZIP 之后出现。</p></details>
+        <details><summary>8K 的素材包能导入吗，上传有什么限制</summary><p>能。ZIP 最大 1 GB，单张贴图最大 256 MB、8K（8192 × 8192），超了会在上传前就提示。超过 4K 的贴图在工作台里按 2K 预览，下载和导出的仍是原始大小；整套 PBR 的结果仍是 2K。</p></details>
         <details><summary>沿用原贴图或混合 PBR 失败，提示改用整套 PBR</summary><p>这次修改改变了画面结构，原贴图不再适用。点左栏的「改用整套 PBR 重试」，不必重新导入。</p></details>
         <details><summary>页面打不开，或者显示 Forbidden</summary><p>只能用 http://127.0.0.1:4174 或 http://localhost:4174 打开。</p></details>
         <details><summary>想从某一版的结果接着改</summary><p>打开版本面板，鼠标停在这一版上点「接着改」，或者把它的缩略图拖到「输入贴图」。</p></details>
@@ -381,7 +382,7 @@ GEMINI_API_KEY=&lt;公司发给你的密钥&gt;</code></pre>
     </section>
 
     <footer class="foot">
-      <p>PBRMAX 批量贴图 · 适用版本：公开版 main 分支 · 更新：2026-12-21</p>
+      <p>PBRMAX 批量贴图 · 适用版本：公开版 main 分支 · 更新：2026-12-24</p>
       <p>截图取自演示模式，真实模式的界面和操作相同。 <a href="https://github.com/demozee/pbrmax-batch-texture" target="_blank" rel="noopener">GitHub 仓库 ↗</a></p>
     </footer>
   </main>

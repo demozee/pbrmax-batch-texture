@@ -119,13 +119,38 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
   return data as T;
 }
 
+// A file on its way in, sent the way that reports how far it has got: fetch does not. It answers like
+// `call`, with the service's own words for what went wrong.
+function send<T>(path: string, request: { method: string; headers: Record<string, string>; body: File },
+  onProgress?: (fraction: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (absent) return reject(new Error(absentMessage));
+    const xhr = new XMLHttpRequest();
+    xhr.open(request.method, `/batch-api${path}`);
+    for (const [name, value] of Object.entries(request.headers)) xhr.setRequestHeader(name, value);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress?.(event.loaded / event.total); };
+    xhr.onerror = () => reject(new Error("上传中断，文件没有传完"));
+    xhr.onabort = () => reject(new Error("上传已取消"));
+    xhr.onload = () => {
+      const data = xhr.response;
+      if (xhr.status === 404 && !data) { absent = true; return reject(new Error(absentMessage)); }
+      if (xhr.status < 200 || xhr.status >= 300 || !data) {
+        return reject(new Error(data?.error || `本地服务暂不可用（HTTP ${xhr.status}）`));
+      }
+      resolve(data as T);
+    };
+    xhr.send(request.body);
+  });
+}
+
 export const batchApi = {
   absent: serviceAbsent,
   list: (signal?: AbortSignal) => call<BatchTask[]>("/tasks", { signal }),
   projects: (signal?: AbortSignal) => call<Project[]>("/projects", { signal }),
   status: (signal?: AbortSignal) => call<ServiceStatus>("/status", { signal }),
   // An upload founds a project; files that belong to the same import name it so they land in the same one.
-  async upload(file: File, source: string, license: SourceLicense, projectId = ""): Promise<ImportResult> {
+  async upload(file: File, source: string, license: SourceLicense, projectId = "", onProgress?: (fraction: number) => void): Promise<ImportResult> {
     const request = {
       method: "POST",
       headers: {
@@ -138,10 +163,10 @@ export const batchApi = {
       body: file,
     };
     if (/\.zip$/i.test(file.name)) {
-      const { projectId: found, ...result } = await call<ImportResult & { projectId: string }>("/import-zip", request);
+      const { projectId: found, ...result } = await send<ImportResult & { projectId: string }>("/import-zip", request, onProgress);
       return { ...result, tasks: result.tasks.map(task => ({ ...task, projectId: task.projectId ?? found })) };
     }
-    const task = await call<BatchTask>("/tasks", request);
+    const task = await send<BatchTask>("/tasks", request, onProgress);
     return { tasks: [task], skipped: 0, issues: [] };
   },
   // The name can change at any time; the instruction and output mode only before the project runs.

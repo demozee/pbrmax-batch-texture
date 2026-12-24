@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
+import { maxPixels } from "./limits.mjs";
 
 export async function demoEdit(source, prompt) {
   const hash = createHash("sha256").update(prompt).digest();
   await delay(400);
-  return sharp(source, { limitInputPixels: 50_000_000 }).rotate()
+  return sharp(source, { limitInputPixels: maxPixels }).rotate()
     .resize({ width: 768, height: 768, fit: "inside", withoutEnlargement: true })
     .removeAlpha().modulate({ hue: hash[0] % 120 - 60, saturation: 0.85 }).png().toBuffer();
 }

@@ -965,7 +965,9 @@ export default function BatchApp() {
       let skipped = 0, kept = 0, name = "";
       for (const entry of entries) {
         try {
-          const result = await batchApi.upload(await entry.read(), entry.source, entry.license, created);
+          // A package from Fab is a few hundred MB by now; how far it has got is the only thing to show for it.
+          const result = await batchApi.upload(await entry.read(), entry.source, entry.license, created,
+            fraction => setBusy(`正在导入 ${entry.label}（${Math.round(fraction * 100)}%）`));
           created ||= result.tasks[0]?.projectId ?? "";
           added.push(...result.tasks);
           for (const task of result.tasks) record(task);
